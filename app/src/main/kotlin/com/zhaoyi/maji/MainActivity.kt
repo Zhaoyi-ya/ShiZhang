@@ -29,8 +29,6 @@ import androidx.compose.ui.graphics.Color
 class MainActivity : ComponentActivity() {
 
     companion object {
-        /** 点击取件码 / 取餐码通知后，进入软件的取件码页面（tab） */
-        const val EXTRA_OPEN_PICKUP = "com.zhaoyi.maji.extra.OPEN_PICKUP"
         /** 点击「记一笔」通知后，进入软件并打开对应账单的编辑面板 */
         const val EXTRA_EDIT_TXN_ID = "com.zhaoyi.maji.extra.EDIT_TXN_ID"
         /** 桌面小组件「查看账单」→ 进入软件并切换到报表页 */
@@ -157,12 +155,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 根据冷启动意图推算首页应停在哪个 tab（0=记账 1=报表 2=取件码）。
+     * 根据冷启动意图推算首页应停在哪个 tab（0=记账 1=报表）。
      * 仅用于首帧初始化（pager 初始页 + selectedTab），让底部高亮从第一帧就正确；
      * 运行时（App 已在前台）的深链由 [AppLaunchRequests] 流驱动滚动，不依赖此值。
      */
     private fun launchTab(intent: Intent?): Int = when {
-        intent?.getBooleanExtra(EXTRA_OPEN_PICKUP, false) == true -> 2
         intent?.getStringExtra(EXTRA_EDIT_TXN_ID) != null -> 0
         intent?.getBooleanExtra(EXTRA_OPEN_REPORT, false) == true -> 1
         else -> 0
@@ -171,9 +168,6 @@ class MainActivity : ComponentActivity() {
     /** 把通知点击携带的动作转发出去，交给 MainScreen 处理。 */
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
-        if (intent.getBooleanExtra(EXTRA_OPEN_PICKUP, false)) {
-            AppLaunchRequests.send(AppLaunchRequests.OpenPickup)
-        }
         val editTxnId = intent.getStringExtra(EXTRA_EDIT_TXN_ID)
         if (editTxnId != null) {
             AppLaunchRequests.send(AppLaunchRequests.OpenEditTxn(editTxnId))

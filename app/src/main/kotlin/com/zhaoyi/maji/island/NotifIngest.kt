@@ -14,9 +14,9 @@ import java.util.Locale
 
 /**
  * 通知识别入口：通知监听服务 [NotifListener] 提取到通知文本后调用 [onNotification]，
- * 先过仅关键词白名单，命中才把整段文本交给大模型，结果（取件码/账单）直接入库并上岛。
+ * 先过仅关键词白名单，命中才把整段文本交给大模型，识别出的账单直接入库并弹记账通知。
  *
- * 诊断：每条通知的处理轨迹（收到/命中/跳过/识别失败/上岛/记账）都写进
+ * 诊断：每条通知的处理轨迹（收到/命中/跳过/识别失败/记账）都写进
  * `notify_recent` 的 JSON 列表（最近 20 条），设置页「通认识别 → 最近收到」实时展示。
  * 这样即便 HyperOS 隐藏 app 的 logcat，也能一眼看出是「listener 没收到」「白名单没命中」
  * 还是「识别失败」，无需抓日志。
@@ -31,8 +31,6 @@ object NotifIngest {
     @Volatile private var recentCache: List<String> = emptyList()
 
     internal val DEFAULT_KEYWORDS = setOf(
-        // 取件 / 取餐
-        "取件", "取餐", "取件码", "取餐码", "快递", "柜", "外卖", "包裹", "自提", "取货",
         // 记账：支付 / 转账类通知（命中后由大模型解析成账单）
         "支付", "付款", "账单", "交易", "收款", "转账", "消费", "扣款", "已付", "已缴",
     )
@@ -49,14 +47,7 @@ object NotifIngest {
             try {
                 val payload = "来源应用: $appName\n通知内容:\n$text"
                 val data = RecognitionPipeline.recognizeText(context, payload)
-                val db = AppDatabase.getInstance(context)
-                val pDao = db.pickupCodeDao()
-                val tDao = db.transactionDao()
-                data.pickupCodes.forEach { code ->
-                    val pushed = IslandController.show(context, code)
-                    pDao.insert(code.copy(onIsland = pushed))
-                    record(context, "[上岛] ${code.code}（${code.kind}）")
-                }
+                val tDao = AppDatabase.getInstance(context).transactionDao()
                 data.transactions.forEach { tDao.insert(it) }
 
                 // 记账成功 → 弹「已记一笔」系统通知（与截图识别一致），点击可进编辑面板改正
@@ -76,17 +67,17 @@ object NotifIngest {
                     record(context, "[记账] $n 笔 共 ¥%.2f".format(total))
                 }
 
-                if (data.pickupCodes.isEmpty() && data.transactions.isEmpty()) {
-                    record(context, "[结果] 模型未提取到取件码/账单（可能是无关通知）")
+                if (data.transactions.isEmpty()) {
+                    record(context, "[结果] 模型未提取到账单（可能是无关通知）")
                 }
 
-                // 通知主界面刷新（取件码 / 账单有变化时）
-                if (data.pickupCodes.isNotEmpty() || data.transactions.isNotEmpty()) {
+                // 通知主界面刷新（账单有变化时）
+                if (data.transactions.isNotEmpty()) {
                     context.sendBroadcast(
                         android.content.Intent("com.zhaoyi.maji.DATA_CHANGED").setPackage(context.packageName),
                     )
                 }
-                AppLog.i("NOTIFY", "已处理：${data.pickupCodes.size} 取件码 / ${data.transactions.size} 账单")
+                AppLog.i("NOTIFY", "已处理：${data.transactions.size} 账单")
             } catch (e: Exception) {
                 record(context, "[失败] ${e.javaClass.simpleName}：${e.message}")
                 AppLog.e("NOTIFY", "处理失败：${e.message}")

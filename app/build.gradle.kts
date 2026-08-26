@@ -18,7 +18,7 @@ android {
         applicationId = "com.zhaoyi.maji"
         minSdk = 33
         targetSdk = 37
-        versionCode = 48
+        versionCode = 49
         versionName = "2.0-next"
         buildConfigField("String", "BUILD_DATE", "\"2026-06-19\"")
     }

@@ -70,7 +70,7 @@ class MiclawRecognitionClient(private val context: Context) {
         }
         if (resp.isContentRejected()) {
             dumpRejected(imageBytes)
-            error("图片被小米内容审核拦截，建议截取只含取件码的区域后重试")
+            error("图片被小米内容审核拦截，建议截取只含账单的区域后重试")
         }
 
         if (resp.first !in 200..299) error("MiMo 识别失败：HTTP ${resp.first} ${resp.second.take(300)}")
@@ -83,7 +83,7 @@ class MiclawRecognitionClient(private val context: Context) {
     }
 
     /**
-     * 纯文本识别（短信取件码等）：复用 Rust 桥 [RustBridge.callMiclaw] 走 MiMo 文本接口，
+     * 纯文本识别（通知正文等）：复用 Rust 桥 [RustBridge.callMiclaw] 走 MiMo 文本接口，
      * 不附带图片，因此无需图片内容审核净化；鉴权/换票逻辑与 [recognize] 一致。
      */
     suspend fun recognizeText(text: String): String {
@@ -114,13 +114,13 @@ class MiclawRecognitionClient(private val context: Context) {
     }
 
     /**
-     * 组装一次纯文本请求体（与 [buildPayload] 同构）：把截图识别的提示词 [loadPrompt]
-     * 作为 text 内容、短信正文作为第二个 text 内容——相当于"把图片换成文字"交给同一套模型，
-     * 因此大模型按已适配取餐码/取件码的同一 JSON 格式返回，无需任何独立提示词。
+     * 组装一次纯文本请求体（与 [buildPayload] 同构）：把截图识别的提示词 [DEFAULT_PROMPT]
+     * 作为 text 内容、通知正文作为第二个 text 内容——相当于"把图片换成文字"交给同一套模型，
+     * 因此大模型按账单 JSON 格式返回，无需任何独立提示词。
      */
     private fun buildTextPayload(text: String): JSONObject {
         val content = JSONArray().apply {
-            put(JSONObject().put("type", "text").put("text", RecognitionPipeline.loadPrompt(context)))
+            put(JSONObject().put("type", "text").put("text", RecognitionPipeline.DEFAULT_PROMPT))
             put(JSONObject().put("type", "text").put("text", text))
         }
         return JSONObject().apply {
@@ -138,7 +138,7 @@ class MiclawRecognitionClient(private val context: Context) {
     private fun buildPayload(imageBytes: ByteArray): JSONObject {
         val encoded = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
         val content = JSONArray().apply {
-            put(JSONObject().put("type", "text").put("text", RecognitionPipeline.loadPrompt(context)))
+            put(JSONObject().put("type", "text").put("text", RecognitionPipeline.DEFAULT_PROMPT))
             put(JSONObject().put("type", "image_url")
                 .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$encoded")))
         }

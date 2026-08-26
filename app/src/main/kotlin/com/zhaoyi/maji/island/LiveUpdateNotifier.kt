@@ -2,9 +2,9 @@ package com.zhaoyi.maji.island
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -12,8 +12,6 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.zhaoyi.maji.MainActivity
 import com.zhaoyi.maji.R
-import com.zhaoyi.maji.data.CodeKind
-import com.zhaoyi.maji.data.PickupCode
 
 /**
  * Android 16 通用「实时更新（Live Update / 推广常驻通知）」后端。
@@ -23,8 +21,7 @@ import com.zhaoyi.maji.data.PickupCode
  * 系统会把通知提升到状态栏胶囊、锁屏与通知栏顶部。API < 36 时该 extra 被忽略，
  * 自动降级为普通常驻通知（仍可用，只是不「推广」）。
  *
- * 与 [IslandNotifier] 共用同一通知 id（[IslandNotifier.notificationIdFor]），
- * 这样「已取件」动作与跨模式 dismiss 都能正确命中，无需改动 IslandActionReceiver。
+ * 取件码上岛能力已移除，本类承载进度通知与记账结果上岛（复用同一岛位 slot）。
  */
 object LiveUpdateNotifier {
 
@@ -42,63 +39,14 @@ object LiveUpdateNotifier {
         }
     }
 
-    fun show(context: Context, code: PickupCode, timeoutSec: Int = 7200): Boolean {
-        // 复用小米后端的通知渠道（重要性 HIGH，非 MIN，满足推广条件）
-        IslandNotifier.ensureChannel(context)
-        val nm = context.getSystemService(NotificationManager::class.java)
-        val id = IslandNotifier.notificationIdFor(code)
-        val brandIconRes = IslandNotifier.brandIslandIcon(code)
-        val kind = code.codeKind
-
-        val codeText = code.code.trim()
-        val merchant = code.merchant.trim().ifEmpty { kind.label }
-        val item = code.item.trim()
-        val detail = code.itemDetail.trim()
-        val price = code.price.trim().take(8)
-
-        val lines = buildList {
-            if (detail.isNotBlank()) add(detail)
-            if (merchant.isNotBlank()) add(merchant)
-            if (item.isNotBlank()) add(item)
-            if (price.isNotBlank()) add(formatAmountLabel(price))
+    // 记账结果上岛后短暂停留即收起，避免长期占通知
+    private const val LEDGER_TIMEOUT_MS = 6_000L
+    private val ledgerHandler = Handler(Looper.getMainLooper())
+    private var ledgerCtx: Context? = null
+    private val ledgerAutoDismiss = Runnable {
+        ledgerCtx?.let { ctx ->
+            runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(PROGRESS_ID) }
         }
-        val bigText = lines.joinToString("\n")
-
-        val openApp = android.app.PendingIntent.getActivity(
-            context,
-            code.id.hashCode(),
-            Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                .putExtra(MainActivity.EXTRA_OPEN_PICKUP, true),
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
-        )
-        val donePi = IslandActionReceiver.donePendingIntent(context, code.id)
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(codeText)
-            .setContentText(detail.ifBlank { codeText })
-            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText.ifBlank { codeText }))
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setLargeIcon(BitmapFactory.decodeResource(context.resources, brandIconRes))
-            .setContentIntent(openApp)
-            .setOngoing(true)
-            .setShowWhen(false)
-            .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setColorized(false)
-            .addAction(NotificationCompat.Action.Builder(0, kind.action, donePi).build())
-
-        requestPromoted(builder)
-        nm.notify(id, builder.build())
-        return true
-    }
-
-    fun dismiss(context: Context, code: PickupCode) {
-        dismiss(context, IslandNotifier.notificationIdFor(code))
-    }
-
-    fun dismiss(context: Context, notificationId: Int) {
-        context.getSystemService(NotificationManager::class.java).cancel(notificationId)
     }
 
     fun showProgress(context: Context, text: String) {
@@ -130,6 +78,44 @@ object LiveUpdateNotifier {
     }
 
     /**
+     * 记账成功 → 上岛（推广常驻通知形态）：复用岛位 slot [PROGRESS_ID] 展示「已记一笔」，
+     * 点击打开对应账单编辑面板；[LEDGER_TIMEOUT_MS] 后自动收起，避免长期占通知。
+     */
+    fun notifyLedger(context: Context, title: String, body: String, txnId: String? = null) {
+        IslandNotifier.ensureChannel(context)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        // 清掉可能存在的进度残留（含其超时计时器），避免结果被旧计时器误清
+        progressHandler.removeCallbacks(progressAutoDismiss)
+        progressCtx = null
+        nm.cancel(PROGRESS_ID)
+
+        val contentIntent = PendingIntent.getActivity(
+            context, 0,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (txnId != null) putExtra(MainActivity.EXTRA_EDIT_TXN_ID, txnId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentIntent)
+
+        requestPromoted(builder)
+        nm.notify(PROGRESS_ID, builder.build())
+
+        // 记账结果短暂停留后自动收起
+        ledgerCtx = context.applicationContext
+        ledgerHandler.removeCallbacks(ledgerAutoDismiss)
+        ledgerHandler.postDelayed(ledgerAutoDismiss, LEDGER_TIMEOUT_MS)
+    }
+
+    /**
      * 请求系统把这条常驻通知「推广」为 Live Update。
      * EXTRA_REQUEST_PROMOTED_ONGOING 仅 Android 16(API 36, BAKLAVA) 及以上识别，
      * 低版本忽略该 extra，退化为普通常驻通知。
@@ -140,13 +126,5 @@ object LiveUpdateNotifier {
                 putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true)
             })
         }
-    }
-
-    private fun formatAmountLabel(raw: String): String {
-        val p = raw.trim()
-        if (p.isEmpty()) return ""
-        if (p.startsWith("¥") || p.startsWith("￥") || p.startsWith("$")) return p
-        if (Regex("^[0-9]+(\\.[0-9]{1,2})?元?$").matches(p)) return "¥" + p.removeSuffix("元")
-        return p
     }
 }

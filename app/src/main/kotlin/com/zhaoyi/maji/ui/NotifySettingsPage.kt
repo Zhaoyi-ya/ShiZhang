@@ -89,7 +89,7 @@ fun NotifySettingsPage(
     }
     var systemGranted by remember { mutableStateOf(isNotifListenerEnabled(ctx)) }
 
-    // 长按多选状态（参考取件码页面多选逻辑）
+    // 长按多选状态（参考账单列表多选逻辑）
     var multiSelect by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var addMode by remember { mutableStateOf(false) }
@@ -225,7 +225,7 @@ fun NotifySettingsPage(
                         )
                         SwitchPreference(
                             title = "启用通知识别",
-                            summary = "命中白名单的通知自动交给大模型提取取件码 / 自动记账",
+                            summary = "命中白名单的通知自动交给大模型记账",
                             checked = notifyEnabled,
                             onCheckedChange = { wanted ->
                                 if (wanted) {

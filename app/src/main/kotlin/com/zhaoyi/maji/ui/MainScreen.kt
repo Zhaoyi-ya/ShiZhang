@@ -68,7 +68,6 @@ private data object ScreenSettings : ScreenRoute
 private data object ScreenAbout : ScreenRoute
 private data object ScreenLicense : ScreenRoute
 private data object ScreenPermissionCheck : ScreenRoute
-private data object ScreenBackupSettings : ScreenRoute
 private data object ScreenNotifySettings : ScreenRoute
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class)
@@ -80,10 +79,9 @@ fun MainScreen(
     onAccentColorChange: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 2 })
     val scope = rememberCoroutineScope()
     var showAddTransaction by remember { mutableStateOf(false) }
-    var showAddPickup by remember { mutableStateOf(false) }
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
     val prefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
@@ -146,11 +144,10 @@ fun MainScreen(
 
     val genPrefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
 
-    // ---- 通知点击：取件码 / 取餐码通知 → 切换到取件码页面（tab） ----
+    // ---- 通知点击 ----
     LaunchedEffect(Unit) {
         AppLaunchRequests.requests.collect { req ->
                 when (req) {
-                    is AppLaunchRequests.OpenPickup -> switchTo(2)
                     is AppLaunchRequests.OpenEditTxn -> {
                         // 切到记账页并打开对应账单的编辑面板
                         switchTo(0)
@@ -165,12 +162,9 @@ fun MainScreen(
         }
     }
 
-    // ---- 多选状态（记账 / 取件码） ----
+    // ---- 多选状态（记账） ----
     var ledgerMultiSelect by remember { mutableStateOf(false) }
     var ledgerSelected = remember { mutableStateListOf<String>() }
-    var pickupMultiSelect by remember { mutableStateOf(false) }
-    var pickupSelected = remember { mutableStateListOf<String>() }
-    val pickupCodes by viewModel.pickupCodes.collectAsState()
 
     // ---- 页面导航栈：直接用 Miuix 的 NavDisplay，关于页作为独立 Scene ----
     val backStack = remember { mutableStateListOf<ScreenRoute>(ScreenMain) }
@@ -186,9 +180,6 @@ fun MainScreen(
     val popPermissionCheck: () -> Unit = {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
-    val popBackupSettings: () -> Unit = {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-    }
     val popNotifySettings: () -> Unit = {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
@@ -198,12 +189,10 @@ fun MainScreen(
         onBack = {
             when {
                 ledgerMultiSelect -> { ledgerMultiSelect = false; ledgerSelected.clear() }
-                pickupMultiSelect -> { pickupMultiSelect = false; pickupSelected.clear() }
                 backStack.size > 1 && backStack.last() is ScreenSettings -> popSettings()
                 backStack.size > 1 && backStack.last() is ScreenAbout -> popAbout()
                 backStack.size > 1 && backStack.last() is ScreenLicense -> popLicense()
                 backStack.size > 1 && backStack.last() is ScreenPermissionCheck -> popPermissionCheck()
-                backStack.size > 1 && backStack.last() is ScreenBackupSettings -> popBackupSettings()
                 backStack.size > 1 && backStack.last() is ScreenNotifySettings -> popNotifySettings()
                 else -> (context as? android.app.Activity)?.finish()
             }
@@ -221,8 +210,7 @@ fun MainScreen(
                 Scaffold(
                     bottomBar = {
                         AnimatedContent(
-                            targetState = if (ledgerMultiSelect) "ledger"
-                            else if (pickupMultiSelect) "pickup" else "tabs",
+                            targetState = if (ledgerMultiSelect) "ledger" else "tabs",
                             transitionSpec = {
                                 fadeIn(tween(280)) + slideInVertically(initialOffsetY = { it }) togetherWith
                                     fadeOut(tween(280)) + slideOutVertically(targetOffsetY = { it })
@@ -244,32 +232,6 @@ fun MainScreen(
                                                 ledgerMultiSelect = false; ledgerSelected.clear()
                                             },
                                             enabled = ledgerSelected.isNotEmpty()
-                                        )
-                                    )
-                                )
-                                "pickup" -> ActionBar(
-                                    navStyle = navStyle,
-                                    homeBackdrop = homeBackdrop,
-                                    blurActive = blurActive,
-                                    position = barPosition,
-                                    items = listOf(
-                                        ActionSpec("取消", MiuixIcons.Close, { pickupMultiSelect = false; pickupSelected.clear() }),
-                                        ActionSpec(
-                                            "全选",
-                                            MiuixIcons.SelectAll,
-                                            {
-                                                pickupSelected.clear()
-                                                pickupSelected.addAll(pickupCodes.map { it.id })
-                                            },
-                                        ),
-                                        ActionSpec(
-                                            "删除",
-                                            MiuixIcons.Delete,
-                                            {
-                                                viewModel.deletePickupCodes(pickupSelected.toList())
-                                                pickupMultiSelect = false; pickupSelected.clear()
-                                            },
-                                            enabled = pickupSelected.isNotEmpty()
                                         )
                                     )
                                 )
@@ -311,11 +273,6 @@ fun MainScreen(
                                                 onClick = { switchTo(1) },
                                                 icon = MiuixIcons.Backup, label = "报表"
                                             )
-                                            FloatingNavigationBarItem(
-                                                selected = selectedTab == 2,
-                                                onClick = { switchTo(2) },
-                                                icon = MiuixIcons.Notes, label = "取件码"
-                                            )
                                         }
                                         }
                                         "ios" -> {
@@ -329,7 +286,7 @@ fun MainScreen(
                                                 selectedIndex = { selectedTab },
                                                 onSelected = { index -> switchTo(index) },
                                                 backdrop = homeBackdrop,
-                                                tabsCount = 3,
+                                                tabsCount = 2,
                                                 isBlurEnabled = blurActive,
                                             ) {
                                                 FloatingBottomBarItem(
@@ -362,25 +319,6 @@ fun MainScreen(
                                                     )
                                                 Text(
                                                     text = "报表",
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 14.sp,
-                                                    color = MiuixTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Visible
-                                                )
-                                            }
-                                                FloatingBottomBarItem(
-                                                    onClick = { switchTo(2) },
-                                                    modifier = Modifier.defaultMinSize(minWidth = 76.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = MiuixIcons.Notes,
-                                                        contentDescription = null,
-                                                        tint = MiuixTheme.colorScheme.onSurface
-                                                    )
-                                                Text(
-                                                    text = "取件码",
                                                     fontSize = 11.sp,
                                                     lineHeight = 14.sp,
                                                     color = MiuixTheme.colorScheme.onSurface,
@@ -424,11 +362,6 @@ fun MainScreen(
                                                 onClick = { switchTo(1) },
                                                 icon = MiuixIcons.Backup, label = "报表"
                                             )
-                                                NavigationBarItem(
-                                                selected = selectedTab == 2,
-                                                onClick = { switchTo(2) },
-                                                icon = MiuixIcons.Notes, label = "取件码"
-                                            )
                                             }
                                         }
                                         }
@@ -455,16 +388,13 @@ fun MainScreen(
                         }
                         if (selectedTab == 0 && !ledgerMultiSelect) {
                             AddFab { showAddTransaction = true }
-                        } else if (selectedTab == 2 && !pickupMultiSelect) {
-                            AddFab { showAddPickup = true }
                         }
                     }
                 ) { innerPadding ->
                     Box(Modifier.fillMaxSize().layerBackdrop(homeBackdrop)) {
                     // 多选状态下，安卓返回键先退出多选，而不是直接退出 App
-                    BackHandler(enabled = ledgerMultiSelect || pickupMultiSelect) {
+                    BackHandler(enabled = ledgerMultiSelect) {
                         ledgerMultiSelect = false; ledgerSelected.clear()
-                        pickupMultiSelect = false; pickupSelected.clear()
                     }
                     HorizontalPager(state = pagerState) { page ->
                         when (page) {
@@ -494,23 +424,6 @@ fun MainScreen(
                                 enableBlur = enableBlur,
                                 blurStyle = blurStyle
                             )
-                            2 -> PickupCodePage(
-                                viewModel = viewModel,
-                                bottomPadding = homeBottomPadding,
-                                onSettingsClick = { backStack.add(ScreenSettings) },
-                                multiSelect = pickupMultiSelect,
-                                selectedIds = pickupSelected,
-                                onEnterMultiSelect = {
-                                    pickupMultiSelect = true
-                                    pickupSelected.add(it)
-                                },
-                                onExitMultiSelect = {
-                                    pickupMultiSelect = false
-                                    pickupSelected.clear()
-                                },
-                                enableBlur = enableBlur,
-                                blurStyle = blurStyle
-                            )
                         }
                     }
 
@@ -518,11 +431,6 @@ fun MainScreen(
                         show = showAddTransaction,
                         onDismiss = { showAddTransaction = false },
                         onAdd = { viewModel.addTransaction(it); showAddTransaction = false }
-                    )
-                    AddPickupCodeDialog(
-                        show = showAddPickup,
-                        onDismiss = { showAddPickup = false },
-                        onSave = { viewModel.addPickupCode(it); showAddPickup = false }
                     )
                     }
                 }
@@ -563,15 +471,7 @@ fun MainScreen(
                     onBlurStyleChange = onBlurStyleChange,
                     islandMode = islandMode,
                     onIslandModeChange = onIslandModeChange,
-                    onBackupSettingsClick = { backStack.add(ScreenBackupSettings) },
                     onNotifySettingsClick = { backStack.add(ScreenNotifySettings) },
-                )
-            }
-            ScreenBackupSettings -> NavEntry(route) {
-                BackupSettingsPage(
-                    onBack = popBackupSettings,
-                    enableBlur = enableBlur,
-                    blurStyle = blurStyle,
                 )
             }
             ScreenNotifySettings -> NavEntry(route) {

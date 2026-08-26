@@ -49,9 +49,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.widget.Toast
 import com.zhaoyi.maji.Prefs
 import com.zhaoyi.maji.bill.BillPlatform
-import com.zhaoyi.maji.island.CaptureHelper
 import com.zhaoyi.maji.island.MiclawAccountLoginClient
-import com.zhaoyi.maji.island.WhitelistBypass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,7 +93,6 @@ fun SettingsPage(
     onBlurStyleChange: (String) -> Unit = {},
     islandMode: String = "xiaomi",
     onIslandModeChange: (String) -> Unit = {},
-    onBackupSettingsClick: () -> Unit = {},
     onNotifySettingsClick: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
@@ -288,31 +285,6 @@ fun SettingsPage(
                         selectedIndex = islandIdx,
                         onSelectedIndexChange = { onIslandModeChange(islandKeys[it]) },
                     )
-                    // 仅小米超级岛模式需要「断网绕过白名单」（依赖小米推送白名单机制）
-                    AnimatedVisibility(
-                        visible = islandMode == "xiaomi",
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically(),
-                    ) {
-                        var bypassEnabled by remember {
-                            mutableStateOf(
-                                Prefs.get(ctx, Prefs.Category.GENERAL).getBoolean(WhitelistBypass.PREF_KEY, false),
-                            )
-                        }
-                        SwitchPreference(
-                            title = "断网绕过白名单",
-                            summary = "需要 Shizuku 授权",
-                            checked = bypassEnabled,
-                            onCheckedChange = {
-                                bypassEnabled = it
-                                Prefs.get(ctx, Prefs.Category.GENERAL).edit()
-                                    .putBoolean(WhitelistBypass.PREF_KEY, it).apply()
-                                if (it && !CaptureHelper.shizukuReady()) {
-                                    CaptureHelper.requestShizuku()
-                                }
-                            },
-                        )
-                    }
                 }
             }
 
@@ -380,13 +352,8 @@ fun SettingsPage(
                 SmallTitle("自动化")
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
                     ArrowPreference(
-                        title = "自动备份",
-                        summary = "本地 / WebDAV · 手动或定时",
-                        onClick = onBackupSettingsClick
-                    )
-                    ArrowPreference(
                         title = "通认识别白名单",
-                        summary = "命中关键词的通知自动提取取件码 / 自动记账",
+                        summary = "命中关键词的通知自动记账",
                         onClick = onNotifySettingsClick
                     )
                 }

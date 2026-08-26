@@ -8,13 +8,12 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Transaction::class, PickupCode::class],
-    version = 4,
+    entities = [Transaction::class],
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
-    abstract fun pickupCodeDao(): PickupCodeDao
 
     companion object {
         @Volatile
@@ -42,7 +41,6 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         // v3 -> v4: 应用转型为「码记」——移除收藏功能，新增取件码表。
-        // 老库里的 items 表整体废弃，直接丢弃。
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("DROP TABLE IF EXISTS items")
@@ -67,6 +65,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // v4 -> v5: 移除取件码功能，丢弃 pickup_codes 表。
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS pickup_codes")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -74,7 +79,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "maji.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

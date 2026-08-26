@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
 import com.zhaoyi.maji.island.CaptureHelper.toUploadJpeg
 
 /**
- * 前台服务：截图 → 在线大模型识别 → 存入 DB + 上岛。
+ * 前台服务：截图 → 在线大模型识别 → 存入 DB + 记账提醒。
  */
 class ScreenCaptureService : Service() {
     companion object {
@@ -154,18 +154,11 @@ class ScreenCaptureService : Service() {
         try {
             AppLog.i("识别", "开始在线识别，图片大小=${bitmap.width}x${bitmap.height}")
             val data = RecognitionPipeline.recognize(applicationContext, bitmap.toUploadJpeg())
-            val dao = com.zhaoyi.maji.data.AppDatabase.getInstance(applicationContext).pickupCodeDao()
             val txnDao = com.zhaoyi.maji.data.AppDatabase.getInstance(applicationContext).transactionDao()
 
-            // 先收掉「识别中」进度通知，腾出大岛位，
-            // 否则取餐码会在进度仍占岛时被挤成小球
+            // 收掉「识别中」进度通知
             IslandController.dismissProgress(applicationContext)
 
-            // 上岛
-            data.pickupCodes.forEach { code ->
-                dao.insert(code)
-                withContext(Dispatchers.Main) { IslandController.show(applicationContext, code) }
-            }
             // 记账 → 普通通知（支持多笔）
             data.transactions.forEach { txn ->
                 txnDao.insert(txn)
@@ -182,25 +175,21 @@ class ScreenCaptureService : Service() {
             }
 
             // 通知主界面刷新
-            if (data.pickupCodes.isNotEmpty()) {
+            if (data.transactions.isNotEmpty()) {
                 sendBroadcast(android.content.Intent("com.zhaoyi.maji.DATA_CHANGED")
                     .setPackage(packageName))
             }
 
-            if (data.pickupCodes.isEmpty() && data.transactions.isEmpty()) {
-                // 未识别到任何账单 / 取件码：发一条普通通知提示，不再显示空白浮窗
+            if (data.transactions.isEmpty()) {
+                // 未识别到任何账单：发一条普通通知提示，不再显示空白浮窗
                 AppLog.i("识别", "完成: 未识别到有效内容")
                 IslandController.notifyEmptyResult(applicationContext)
             } else {
                 val parts = mutableListOf<String>()
-                if (data.pickupCodes.isNotEmpty()) parts.add("${data.pickupCodes.size} 个取件码已上岛")
-                if (data.transactions.isNotEmpty()) {
-                    parts.add(if (data.transactions.size > 1) "已记 ${data.transactions.size} 笔" else "已记一笔")
-                }
+                parts.add(if (data.transactions.size > 1) "已记 ${data.transactions.size} 笔" else "已记一笔")
                 AppLog.i("识别", "完成: ${parts.joinToString(" · ")}")
-                toast(parts.joinToString(" · "))
             }
-            Log.d("maji_dbg", "recognize DONE cost=${System.currentTimeMillis()-t0}ms codes=${data.pickupCodes.size} txns=${data.transactions.size}")
+            Log.d("maji_dbg", "recognize DONE cost=${System.currentTimeMillis()-t0}ms txns=${data.transactions.size}")
         } catch (e: Exception) {
             IslandController.dismissProgress(applicationContext)
             AppLog.e("识别", "识别失败", e)

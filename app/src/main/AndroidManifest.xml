@@ -40,11 +40,6 @@
             </intent-filter>
         </activity>
 
-        <!-- 超级岛通知的动作广播接收器（完成 / 划掉） -->
-        <receiver
-            android:name=".island.IslandActionReceiver"
-            android:exported="false" />
-
         <!-- 通知识别监听服务：系统主动推送通知（MIUI/HyperOS 不拦截，进程被杀后系统自动重拉），
              比短信广播可靠得多；需要在系统设置中手动授予「通知使用权」 -->
         <service
@@ -56,12 +51,6 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
-
-        <!-- 定时备份闹钟接收器（BackupScheduler 登记，后台静默执行备份） -->
-        <receiver
-            android:name=".bill.BackupScheduler$BackupAlarmReceiver"
-            android:enabled="true"
-            android:exported="false" />
 
         <!-- 开机自启动接收器 -->
         <receiver
@@ -103,7 +92,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.accessibilityservice"
-                android:resource="@xml/pickup_accessibility_service" />
+                android:resource="@xml/maji_accessibility_service" />
         </service>
 
         <!-- 快捷磁贴：用户主动点击启动识别（冷启动最可靠的触发方式） -->

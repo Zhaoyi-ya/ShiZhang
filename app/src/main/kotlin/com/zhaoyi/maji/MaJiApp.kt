@@ -11,7 +11,6 @@ import com.zhaoyi.maji.island.AppLog
 import com.zhaoyi.maji.island.MiclawSessionStore
 import com.zhaoyi.maji.island.NotifListener
 import com.zhaoyi.maji.island.RustBridge
-import com.zhaoyi.maji.bill.BackupScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -72,16 +71,6 @@ class MaJiApp : Application(), ImageLoaderFactory {
 
         // 不再启动常驻保活前台服务（移除"码记后台保活中"固定通知）。
         // 本机已加入 NoActive 白名单不会被冻结，且冷启动深链已修复，无需强制保活。
-
-        // 重新登记定时备份闹钟：若用户在设置里开启了自动备份，则恢复周期性备份。
-        // 闹钟在重启后会失效，故每次进程启动都重新登记一次即可持续生效。
-        appScope.launch(Dispatchers.IO) {
-            try {
-                BackupScheduler.reschedule(this@MaJiApp)
-            } catch (e: Exception) {
-                android.util.Log.e("MaJiApp", "reschedule backup failed", e)
-            }
-        }
     }
 
     private fun isWidgetProcess(): Boolean {

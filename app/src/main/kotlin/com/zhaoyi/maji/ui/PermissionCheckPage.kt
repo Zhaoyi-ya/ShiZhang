@@ -151,7 +151,7 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                         )
                         PermissionRow(
                             title = "允许通知",
-                            summary = "接收取件提醒与岛消息",
+                            summary = "接收识别进度与记账提醒",
                             granted = notificationsOn,
                             onClick = { openNotificationSettings(context); recheck++ },
                         )
