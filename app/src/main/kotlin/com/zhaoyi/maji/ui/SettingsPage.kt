@@ -170,7 +170,6 @@ fun SettingsPage(
     var apiKey by remember { mutableStateOf(recPrefs.getString("api_key", "") ?: "") }
     var apiUrl by remember { mutableStateOf(recPrefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions") ?: "") }
     var modelName by remember { mutableStateOf(recPrefs.getString("model", "mimo-v2.5") ?: "") }
-    var miclawToken by remember { mutableStateOf(com.zhaoyi.maji.island.MiclawSessionStore.load(ctx)?.serviceToken ?: "") }
 
     // MiMo 登录状态
     var showMimoLogin by remember { mutableStateOf(false) }
@@ -181,6 +180,7 @@ fun SettingsPage(
     var mimoTwoFactorFlag by remember { mutableStateOf(0) }
     var mimoTwoFactorCode by remember { mutableStateOf("") }
     var mimoLoading by remember { mutableStateOf(false) }
+    var mimoLoggedIn by remember { mutableStateOf(false) }
     val mimoClient = remember { com.zhaoyi.maji.island.MiclawAccountLoginClient() }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -362,10 +362,40 @@ fun SettingsPage(
             item(key = "about") {
                 SmallTitle("其他")
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    ArrowPreference(
-                        title = "在线模型配置",
-                        summary = "API Key · 模型 · MiMo登录",
-                        onClick = { showApiConfig = true }
+                    val backendItems = listOf("小米 MiMo", "OpenAI 兼容")
+                    val backendKeys = listOf("mimo", "openai")
+                    val backendIdx = backendKeys.indexOf(
+                        recPrefs.getString("recognition_backend", "mimo")
+                    ).coerceAtLeast(0)
+                    val hasMimoSession = com.zhaoyi.maji.island.MiclawSessionStore.load(ctx) != null
+                    val hasOpenAi = (recPrefs.getString("api_key", "") ?: "").isNotBlank()
+                    val backendSummary = when (recPrefs.getString("recognition_backend", "mimo")) {
+                        "openai" -> if (hasOpenAi) "OpenAI 兼容 · 已配置" else "OpenAI 兼容"
+                        else -> if (hasMimoSession) "小米 MiMo · 已登录" else "小米 MiMo"
+                    }
+                    WindowDropdownPreference(
+                        title = "大模型配置",
+                        summary = backendSummary,
+                        items = backendItems,
+                        selectedIndex = backendIdx,
+                        onSelectedIndexChange = { index ->
+                            val key = backendKeys[index]
+                            recPrefs.edit().putString("recognition_backend", key).apply()
+                            if (key == "mimo") {
+                                val existing = com.zhaoyi.maji.island.MiclawSessionStore.load(ctx)
+                                mimoLoggedIn = existing != null
+                                mimoAccount = existing?.userId ?: ""
+                                mimoPassword = ""; mimoCaptcha = ""
+                                mimoCaptchaBytes = null; mimoTwoFactorFlag = 0; mimoTwoFactorCode = ""
+                                showMimoLogin = true
+                            } else {
+                                // 打开时重新载入已有配置，确保自动填入
+                                apiUrl = recPrefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions") ?: ""
+                                modelName = recPrefs.getString("model", "mimo-v2.5") ?: ""
+                                apiKey = recPrefs.getString("api_key", "") ?: ""
+                                showApiConfig = true
+                            }
+                        },
                     )
                     ArrowPreference(
                         title = "权限检查",
@@ -388,14 +418,18 @@ fun SettingsPage(
         }
     } // close Scaffold content
 
-        // API 配置弹窗
+        // OpenAI 兼容 配置弹窗
         WindowDialog(
             show = showApiConfig,
-            title = "在线模型配置",
+            title = "OpenAI 兼容配置",
             summary = "配置大模型 API Key 和地址",
             onDismissRequest = { showApiConfig = false },
             content = {
                 Column {
+                    if (apiUrl.isNotBlank() || modelName.isNotBlank() || apiKey.isNotBlank()) {
+                        Text("已检测到已有配置，可直接修改后保存")
+                        Spacer(Modifier.height(12.dp))
+                    }
                     TextField(
                         value = apiUrl,
                         onValueChange = { apiUrl = it },
@@ -419,26 +453,6 @@ fun SettingsPage(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(12.dp))
-                    TextField(
-                        value = miclawToken,
-                        onValueChange = { miclawToken = it },
-                        label = "MiMo serviceToken（选填）",
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    TextButton(
-                        text = "小米账号登录 MiMo",
-                        onClick = {
-                            showApiConfig = false
-                            mimoAccount = ""; mimoPassword = ""; mimoCaptcha = ""
-                            mimoCaptchaBytes = null; mimoTwoFactorFlag = 0; mimoTwoFactorCode = ""
-                            showMimoLogin = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
                     Spacer(Modifier.height(20.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(
@@ -455,18 +469,6 @@ fun SettingsPage(
                                     putString("api_key", apiKey)
                                     putString("model", modelName)
                                 }.apply()
-                                if (miclawToken.isNotBlank()) {
-                                    val existing = com.zhaoyi.maji.island.MiclawSessionStore.load(ctx)
-                                    if (existing == null || existing.serviceToken != miclawToken) {
-                                        com.zhaoyi.maji.island.MiclawSessionStore.save(ctx,
-                                            com.zhaoyi.maji.island.MiclawSession(
-                                                serviceToken = miclawToken,
-                                                passToken = existing?.passToken ?: "",
-                                                cUserId = existing?.cUserId ?: "",
-                                                userId = existing?.userId ?: "",
-                                            ))
-                                    }
-                                }
                                 showApiConfig = false
                             },
                             modifier = Modifier.weight(1f),
@@ -515,6 +517,10 @@ fun SettingsPage(
             onDismissRequest = { showMimoLogin = false; mimoClient.reset() },
             content = {
                 Column {
+                    if (mimoLoggedIn) {
+                        Text("已登录小米 MiMo（账号：${mimoAccount.ifBlank { "已保存会话" }}），可重新登录以更新")
+                        Spacer(Modifier.height(12.dp))
+                    }
                     TextField(
                         value = mimoAccount,
                         onValueChange = { mimoAccount = it },
@@ -590,8 +596,8 @@ fun SettingsPage(
                                     withContext(Dispatchers.Main) {
                                         when (outcome) {
                                             is MiclawAccountLoginClient.Outcome.Authenticated -> {
-                                                miclawToken = outcome.session.serviceToken
                                                 com.zhaoyi.maji.island.MiclawSessionStore.save(ctx, outcome.session)
+                                                mimoLoggedIn = true
                                                 Toast.makeText(ctx, "MiMo 登录成功", Toast.LENGTH_SHORT).show()
                                                 showMimoLogin = false
                                                 // 登录成功后立即暖连接，避免首次识别冷连接失败

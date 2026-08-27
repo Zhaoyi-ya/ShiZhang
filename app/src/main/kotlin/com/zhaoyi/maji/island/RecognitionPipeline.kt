@@ -21,26 +21,22 @@ object RecognitionPipeline {
 
     suspend fun recognize(context: Context, imageBytes: ByteArray): RecognizedData =
         withContext(Dispatchers.IO) {
-            // 优先 MiMo session
-            val session = MiclawSessionStore.load(context)
-            if (session != null && session.isUsable) {
-                AppLog.i("识别", "使用 MiMo session，token=${session.serviceToken.take(8)}…")
-                val client = MiclawRecognitionClient(context)
-                val response = client.recognize(imageBytes)
-                return@withContext parseOrders(response)
+            if (isMimoBackend(context)) {
+                val session = MiclawSessionStore.load(context)
+                if (session != null && session.isUsable) {
+                    AppLog.i("识别", "使用 MiMo session，token=${session.serviceToken.take(8)}…")
+                    val client = MiclawRecognitionClient(context)
+                    val response = client.recognize(imageBytes)
+                    return@withContext parseOrders(response)
+                }
+                error("未登录小米 MiMo，请先在「设置 → 大模型配置」中登录")
             }
 
-            AppLog.i("识别", "回退标准 API")
-            // 回退到标准 API
-            val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
-            val apiUrl = prefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions")!!
-            val apiKey = prefs.getString("api_key", "")!!
-            val model = prefs.getString("model", "mimo-v2.5")!!
-            require(apiKey.isNotBlank()) { "未配置 API Key，也未登录 MiMo" }
-
+            AppLog.i("识别", "使用 OpenAI 兼容后端")
             val encoded = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+            val config = readOpenAiConfig(context)
             val payload = JSONObject().apply {
-                put("model", model)
+                put("model", config.model)
                 put("stream", false)
                 put("messages", org.json.JSONArray().apply {
                     put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
@@ -54,14 +50,13 @@ object RecognitionPipeline {
                 put("temperature", 0)
                 put("response_format", JSONObject().put("type", "json_object"))
             }
-
-            val resp = post(apiUrl, apiKey, payload)
-            parseOrders(resp)
+            parseOrders(post(config.apiUrl, config.apiKey, payload))
         }
 
     /**
      * 纯文本识别（支付类通知等）：与 [recognize] 共用同一套后端选择逻辑——
-     * 有可用 MiMo session 时走 MiMo 文本接口，否则回退标准 OpenAI 兼容 API；
+     * 按 [isMimoBackend] 显式分支：选 MiMo 且已登录走 MiMo 文本接口，
+     * 选 OpenAI 兼容走标准接口；选 MiMo 但未登录直接报错。
      * 结果复用 [parseOrders] 解析成 [RecognizedData]，与截图识别同一解析链路。
      *
      * 关键点：直接复用截图识别的提示词（[DEFAULT_PROMPT]），
@@ -70,30 +65,26 @@ object RecognitionPipeline {
      */
     suspend fun recognizeText(context: Context, text: String): RecognizedData =
         withContext(Dispatchers.IO) {
-            val session = MiclawSessionStore.load(context)
-            if (session != null && session.isUsable) {
-                AppLog.i("识别", "通知: 使用 MiMo session")
-                val client = MiclawRecognitionClient(context)
-                val response = client.recognizeText(text)
-                return@withContext parseOrders(response)
+            if (isMimoBackend(context)) {
+                val session = MiclawSessionStore.load(context)
+                if (session != null && session.isUsable) {
+                    AppLog.i("识别", "通知: 使用 MiMo session")
+                    val client = MiclawRecognitionClient(context)
+                    val response = client.recognizeText(text)
+                    return@withContext parseOrders(response)
+                }
+                error("未登录小米 MiMo，请先在「设置 → 大模型配置」中登录")
             }
 
-            AppLog.i("识别", "通知: 回退标准 API")
-            val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
-            val apiUrl = prefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions")!!
-            val apiKey = prefs.getString("api_key", "")!!
-            val model = prefs.getString("model", "mimo-v2.5")!!
-            require(apiKey.isNotBlank()) { "未配置 API Key，也未登录 MiMo" }
-
-            // 与截图识别同构：system 用简短角色提示，user 先放截图提示词、再放通知正文。
-            val prompt = DEFAULT_PROMPT
+            AppLog.i("识别", "通知: 使用 OpenAI 兼容后端")
+            val config = readOpenAiConfig(context)
             val payload = JSONObject().apply {
-                put("model", model)
+                put("model", config.model)
                 put("stream", false)
                 put("messages", org.json.JSONArray().apply {
                     put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
                     put(JSONObject().put("role", "user").put("content", org.json.JSONArray().apply {
-                        put(JSONObject().put("type", "text").put("text", prompt))
+                        put(JSONObject().put("type", "text").put("text", DEFAULT_PROMPT))
                         put(JSONObject().put("type", "text").put("text", text))
                     }))
                 })
@@ -101,10 +92,30 @@ object RecognitionPipeline {
                 put("temperature", 0)
                 put("response_format", JSONObject().put("type", "json_object"))
             }
-
-            val resp = post(apiUrl, apiKey, payload)
-            parseOrders(resp)
+            parseOrders(post(config.apiUrl, config.apiKey, payload))
         }
+
+    /** 当前是否选择「小米 MiMo」后端（默认 mimo，保持原行为）。 */
+    private fun isMimoBackend(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
+        return prefs.getString("recognition_backend", "mimo") != "openai"
+    }
+
+    /** 读取 OpenAI 兼容后端的接口配置，未配置 API Key 时直接报错。 */
+    private fun readOpenAiConfig(context: Context): OpenAiConfig {
+        val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
+        val apiUrl = prefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions")!!
+        val apiKey = prefs.getString("api_key", "")!!
+        val model = prefs.getString("model", "mimo-v2.5")!!
+        require(apiKey.isNotBlank()) { "未配置 API Key（请先在「设置 → 大模型配置」中填写 OpenAI 兼容接口信息）" }
+        return OpenAiConfig(apiUrl, apiKey, model)
+    }
+
+    private data class OpenAiConfig(
+        val apiUrl: String,
+        val apiKey: String,
+        val model: String,
+    )
 
     private suspend fun post(apiUrl: String, apiKey: String, payload: JSONObject): String {
         return try {
