@@ -11,6 +11,7 @@ import com.zhaoyi.maji.island.AppLog
 import com.zhaoyi.maji.island.MiclawSessionStore
 import com.zhaoyi.maji.island.NotifListener
 import com.zhaoyi.maji.island.RustBridge
+import com.zhaoyi.maji.widget.MiniWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -71,6 +72,13 @@ class MaJiApp : Application(), ImageLoaderFactory {
 
         // 不再启动常驻保活前台服务（移除"码记后台保活中"固定通知）。
         // 本机已加入 NoActive 白名单不会被冻结，且冷启动深链已修复，无需强制保活。
+
+        // 安排每日 00:00 精确刷新桌面 widget，保证跨天「今日」一定重算
+        // （仅靠 30 分钟周期更新在 MIUI Doze 下会被拖到数小时，跨天几乎不触发）。
+        try {
+            MiniWidgetProvider.scheduleMidnight(this)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun isWidgetProcess(): Boolean {

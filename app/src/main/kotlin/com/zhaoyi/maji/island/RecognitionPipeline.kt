@@ -183,6 +183,12 @@ object RecognitionPipeline {
         val rType = o.optString("type", "none")
         if (rType == "none") return
 
+        // 按模型返回的资金方向决定记账类型：income=收入，其余(含 expense)按支出兜底。
+        val txnType = when (rType.lowercase().trim()) {
+            "income", "in" -> com.zhaoyi.maji.data.TransactionType.INCOME
+            else -> com.zhaoyi.maji.data.TransactionType.EXPENSE
+        }
+
         val brand = o.optString("brandName", "").trim().takeIf { it != "null" } ?: ""
         val store = o.optString("storeName", "").trim().takeIf { it != "null" } ?: ""
         val amount = o.optString("orderAmount", "").trim().takeIf { it != "null" } ?: ""
@@ -201,7 +207,7 @@ object RecognitionPipeline {
                     .joinToString(" · ").take(200)
                 transactions.add(com.zhaoyi.maji.data.Transaction(
                     amount = amt,
-                    type = com.zhaoyi.maji.data.TransactionType.EXPENSE,
+                    type = txnType,
                     category = category,
                     note = note.ifBlank { null },
                     date = happenedAt,
@@ -368,10 +374,10 @@ object RecognitionPipeline {
 4. 多笔相互独立的记录逐条写入 orders 数组；单笔则只有一个元素；不要合并、不要只取其中一笔。
 
 返回格式：
-{"orders":[{"type":"expense","brandName":"","storeName":"","orderAmount":"","itemName":"","category":"","date":"","time":""}]}
+{"orders":[{"type":"<income|expense|none>","brandName":"","storeName":"","orderAmount":"","itemName":"","category":"","date":"","time":""}]}
 
 字段规则：
-- type: expense=真实记账 / none=无关
+- type: income=收入(资金流入) / expense=支出(资金流出) / none=无关
 - brandName: 品牌名（微信支付、支付宝、美团等；无法确认返回""）
 - storeName: 门店/商家名（仅门店名，去掉品牌前缀）
 - orderAmount: 仅当"已经发生的资金变动"才填写，格式含符号如 "¥156.40"
@@ -381,8 +387,11 @@ object RecognitionPipeline {
 - time: 该笔记录自身显示的时间（如 16:30）
 
 判断逻辑：
-有金额且文本明确描述"已付款/已支付/到账/转账/扣款/代付/到付"等真实资金变动 → type=expense
-都不相关 → 该 order 的 type=none（字段返回""），不要编造
+先判定资金方向，再赋值 type：
+- 资金流入（你收到钱）：收款/收钱/到账/工资/退款/红包/别人付款给你/经营收款 → type=income
+- 资金流出（你花出钱）：付款/支付/消费/扣款/代付/到付/缴费/转账支出 → type=expense
+- 都不相关 → 该 order 的 type=none（字段返回""），不要编造
+注意："到账""转账"本身不决定方向，要看钱进还是出。例如"收到转账 ¥500"是 income，"向XX转账 ¥500"是 expense。
 
 【严禁把以下内容当作 orderAmount】（这些是数字，但不是金额）：
 - 柜号（如 "12 号柜"、"B1 层 12 号柜"）
@@ -396,7 +405,9 @@ object RecognitionPipeline {
 
 示例：
 微信支付：您向XX付款 ¥156.40
-→ {"orders":[{"type":"expense","brandName":"微信支付","storeName":"","orderAmount":"¥156.40","itemName":"","category":"其他","date":"","time":""}]}"""
+→ {"orders":[{"type":"expense","brandName":"微信支付","storeName":"","orderAmount":"¥156.40","itemName":"","category":"其他","date":"","time":""}]}
+支付宝：你已收到转账 ¥500.00
+→ {"orders":[{"type":"income","brandName":"支付宝","storeName":"","orderAmount":"¥500.00","itemName":"","category":"其他","date":"","time":""}]}"""
 }
 
 data class RecognizedData(

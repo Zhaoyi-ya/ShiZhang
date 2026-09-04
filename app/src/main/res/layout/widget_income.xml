@@ -51,6 +51,8 @@
                     android:id="@+id/eye_icon"
                     android:layout_width="18dp"
                     android:layout_height="18dp"
+                    android:clickable="true"
+                    android:focusable="false"
                     android:src="@drawable/widget_eye_open"
                     android:contentDescription="隐藏内容" />
             </LinearLayout>

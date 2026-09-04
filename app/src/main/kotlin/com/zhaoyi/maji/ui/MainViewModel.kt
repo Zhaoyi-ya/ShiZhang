@@ -52,7 +52,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteTransactions(ids: List<String>) {
         if (ids.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) { tDao.deleteByIds(ids) }
+        viewModelScope.launch(Dispatchers.IO) { tDao.deleteByIds(ids); refreshWidget() }
     }
 
     // ---- 账单导入（支付宝 / 微信） ----

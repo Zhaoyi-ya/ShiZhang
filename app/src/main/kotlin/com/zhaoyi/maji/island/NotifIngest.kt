@@ -3,6 +3,7 @@ package com.zhaoyi.maji.island
 import android.content.Context
 import com.zhaoyi.maji.Prefs
 import com.zhaoyi.maji.data.AppDatabase
+import com.zhaoyi.maji.widget.MiniWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +50,8 @@ object NotifIngest {
                 val data = RecognitionPipeline.recognizeText(context, payload)
                 val tDao = AppDatabase.getInstance(context).transactionDao()
                 data.transactions.forEach { tDao.insert(it) }
+                // 记账成功 → 同步刷新桌面小组件（否则通知自动入账后 widget 仍显示旧数字）
+                if (data.transactions.isNotEmpty()) MiniWidgetProvider.refreshAll(context)
 
                 // 记账成功 → 弹「已记一笔」系统通知（与截图识别一致），点击可进编辑面板改正
                 if (data.transactions.isNotEmpty()) {
