@@ -78,7 +78,7 @@ private fun isNotifListenerEnabled(ctx: Context): Boolean {
 fun NotifySettingsPage(
     onBack: () -> Unit,
     enableBlur: Boolean = true,
-    blurStyle: String = "default",
+    blurStyle: String = "progressive",
 ) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs.get(ctx, Prefs.Category.NOTIFY) }

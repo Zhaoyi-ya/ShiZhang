@@ -19,11 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -79,18 +74,12 @@ import top.yukonga.miuix.kmp.icon.extended.Back
 fun SettingsPage(
     navStyle: String = "default",
     onNavStyleChange: (String) -> Unit = {},
-    bottomBarPosition: String = "center",
-    onBottomBarPositionChange: (String) -> Unit = {},
     onAboutClick: () -> Unit = {},
     onPermissionCheckClick: () -> Unit = {},
     onThemeChange: (String) -> Unit = {},
     onAccentColorChange: (String) -> Unit = {},
     refreshKey: Int = 0,
     onBack: () -> Unit = {},
-    enableBlur: Boolean = true,
-    onEnableBlurChange: (Boolean) -> Unit = {},
-    blurStyle: String = "default",
-    onBlurStyleChange: (String) -> Unit = {},
     islandMode: String = "xiaomi",
     onIslandModeChange: (String) -> Unit = {},
     onNotifySettingsClick: () -> Unit = {}
@@ -104,9 +93,6 @@ fun SettingsPage(
     val navItems = listOf("常规", "悬浮", "液态玻璃")
     val navKeys = listOf("default", "floating", "ios")
     val navIdx = navKeys.indexOf(navStyle).coerceAtLeast(0)
-    val posItems = listOf("居中", "靠左", "靠右")
-    val posKeys = listOf("center", "start", "end")
-    val posIdx = posKeys.indexOf(bottomBarPosition).coerceAtLeast(0)
     val accentColors = listOf(
         Color(0xFF3482FF), Color(0xFFFF5B29), Color(0xFFFFB21D), Color(0xFF36D167), Color(0xFF1ABC9C)
     )
@@ -186,12 +172,12 @@ fun SettingsPage(
     val scrollBehavior = MiuixScrollBehavior()
     // 页面级 backdrop：顶栏作为兄弟节点消费它，内容区用 layerBackdrop 捕获。
     val surfaceColor = MiuixTheme.colorScheme.surface
-    val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
+    val backdrop = if (isRuntimeShaderSupported()) {
         rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
     } else null
     val blurActive = backdrop != null
     val hazeState = rememberHazeState()
-    val useProgressive = blurStyle == "progressive" && blurActive
+    val useProgressive = blurActive
     val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Scaffold(
@@ -235,10 +221,6 @@ fun SettingsPage(
                         items = navItems, selectedIndex = navIdx, title = "底栏样式",
                         onSelectedIndexChange = { onNavStyleChange(navKeys[it]) }
                     )
-                    WindowDropdownPreference(
-                        items = posItems, selectedIndex = posIdx, title = "底栏位置",
-                        onSelectedIndexChange = { onBottomBarPositionChange(posKeys[it]) }
-                    )
                     IconValueSpinnerPreference(
                         title = "主题色",
                         summary = "选择应用主题色",
@@ -246,30 +228,6 @@ fun SettingsPage(
                         selectedIndex = accentIdx,
                         onSelectedIndexChange = { onAccentColorChange(accentKeys[it]) },
                     )
-                    if (isRuntimeShaderSupported()) {
-                        SwitchPreference(
-                            title = "毛玻璃效果",
-                            checked = enableBlur,
-                            onCheckedChange = onEnableBlurChange,
-                        )
-                        // 参考 Miuix 示例「Click to expand a Switch」：开关打开后用
-                        // AnimatedVisibility 滑出隐藏项；这里把隐藏的 Switch 换成
-                        // 模糊样式 DropdownPref（默认 / 渐进）。
-                        AnimatedVisibility(
-                            visible = enableBlur,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically(),
-                        ) {
-                            WindowDropdownPreference(
-                                title = "模糊样式",
-                                items = listOf("默认", "渐进"),
-                                selectedIndex = if (blurStyle == "progressive") 1 else 0,
-                                onSelectedIndexChange = { idx ->
-                                    onBlurStyleChange(if (idx == 1) "progressive" else "default")
-                                },
-                            )
-                        }
-                    }
                 }
             }
 

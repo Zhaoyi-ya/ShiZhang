@@ -72,7 +72,7 @@ fun ReportPage(
     bottomPadding: androidx.compose.ui.unit.Dp = 72.dp,
     onSettingsClick: () -> Unit = {},
     enableBlur: Boolean = true,
-    blurStyle: String = "default",
+    blurStyle: String = "progressive",
 ) {
     val transactions by viewModel.transactions.collectAsState()
     var period by remember { mutableStateOf(ReportPeriod.MONTH) }

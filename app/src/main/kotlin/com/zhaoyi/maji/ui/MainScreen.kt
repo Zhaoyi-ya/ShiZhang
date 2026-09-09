@@ -13,7 +13,6 @@ import com.zhaoyi.maji.ui.liquidglass.FloatingBottomBarItem
 import com.zhaoyi.maji.ui.liquidglass.FloatingBarPosition
 import com.zhaoyi.maji.ui.liquidglass.LiquidGlassFab
 import com.zhaoyi.maji.ui.liquidglass.alignment
-import com.zhaoyi.maji.ui.liquidglass.floatingBarPositionFromKey
 import com.zhaoyi.maji.ui.ReportPage
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -86,18 +85,7 @@ fun MainScreen(
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
     val prefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
     var navStyle by remember { mutableStateOf(prefs.getString("nav_style", "default") ?: "default") }
-    var bottomBarPosition by remember { mutableStateOf(prefs.getString("bottom_bar_position", "center") ?: "center") }
-    val barPosition = floatingBarPositionFromKey(bottomBarPosition)
-    var enableBlur by remember { mutableStateOf(prefs.getBoolean("enable_blur", true)) }
-    val onEnableBlurChange: (Boolean) -> Unit = { v ->
-        enableBlur = v
-        prefs.edit().putBoolean("enable_blur", v).apply()
-    }
-    var blurStyle by remember { mutableStateOf(prefs.getString("blur_style", "default") ?: "default") }
-    val onBlurStyleChange: (String) -> Unit = { v ->
-        blurStyle = v
-        prefs.edit().putString("blur_style", v).apply()
-    }
+    val barPosition = FloatingBarPosition.Center
     var islandMode by remember { mutableStateOf(prefs.getString("island_mode", "xiaomi") ?: "xiaomi") }
     val onIslandModeChange: (String) -> Unit = { v ->
         islandMode = v
@@ -206,7 +194,7 @@ fun MainScreen(
                     drawRect(surfaceColor)
                     drawContent()
                 }
-                val blurActive = enableBlur && isRuntimeShaderSupported()
+                val blurActive = isRuntimeShaderSupported()
                 Scaffold(
                     bottomBar = {
                         AnimatedContent(
@@ -413,16 +401,12 @@ fun MainScreen(
                                     ledgerSelected.clear()
                                 },
                                 pendingEditTxnId = pendingEditTxnId,
-                                onConsumePendingEdit = { pendingEditTxnId = null },
-                                enableBlur = enableBlur,
-                                blurStyle = blurStyle
+                                onConsumePendingEdit = { pendingEditTxnId = null }
                             )
                             1 -> ReportPage(
                                 viewModel = viewModel,
                                 bottomPadding = homeBottomPadding,
-                                onSettingsClick = { backStack.add(ScreenSettings) },
-                                enableBlur = enableBlur,
-                                blurStyle = blurStyle
+                                onSettingsClick = { backStack.add(ScreenSettings) }
                             )
                         }
                     }
@@ -436,13 +420,13 @@ fun MainScreen(
                 }
             }
             ScreenAbout -> NavEntry(route) {
-                AboutPage(onBack = popAbout, enableBlur = enableBlur, onLicenseClick = { backStack.add(ScreenLicense) })
+                AboutPage(onBack = popAbout, onLicenseClick = { backStack.add(ScreenLicense) })
             }
             ScreenLicense -> NavEntry(route) {
-                LicensePage(onBack = popLicense, enableBlur = enableBlur)
+                LicensePage(onBack = popLicense)
             }
             ScreenPermissionCheck -> NavEntry(route) {
-                PermissionCheckPage(onBack = popPermissionCheck, enableBlur = enableBlur)
+                PermissionCheckPage(onBack = popPermissionCheck)
             }
             ScreenSettings -> NavEntry(route) {
                     SettingsPage(
@@ -450,11 +434,6 @@ fun MainScreen(
                         onNavStyleChange = {
                             navStyle = it
                             prefs.edit().putString("nav_style", it).apply()
-                        },
-                        bottomBarPosition = bottomBarPosition,
-                        onBottomBarPositionChange = {
-                            bottomBarPosition = it
-                            prefs.edit().putString("bottom_bar_position", it).apply()
                         },
                     onAboutClick = { backStack.add(ScreenAbout) },
                     onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
@@ -465,10 +444,6 @@ fun MainScreen(
                     },
                     onBack = popSettings,
                     refreshKey = 0,
-                    enableBlur = enableBlur,
-                    onEnableBlurChange = onEnableBlurChange,
-                    blurStyle = blurStyle,
-                    onBlurStyleChange = onBlurStyleChange,
                     islandMode = islandMode,
                     onIslandModeChange = onIslandModeChange,
                     onNotifySettingsClick = { backStack.add(ScreenNotifySettings) },
@@ -477,8 +452,6 @@ fun MainScreen(
             ScreenNotifySettings -> NavEntry(route) {
                 NotifySettingsPage(
                     onBack = popNotifySettings,
-                    enableBlur = enableBlur,
-                    blurStyle = blurStyle,
                 )
             }
         }
