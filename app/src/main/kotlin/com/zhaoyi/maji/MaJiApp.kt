@@ -63,7 +63,7 @@ class MaJiApp : Application(), ImageLoaderFactory {
             try {
                 MiclawSessionStore.load(this@MaJiApp)?.let { session ->
                     if (session.serviceToken.isNotBlank()) {
-                        RustBridge.warmUpMiclaw(session.serviceToken, session.cUserId)
+                        RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId)
                     }
                 }
             } catch (_: Exception) {

@@ -51,6 +51,7 @@ object RustBridge {
     @JvmStatic
     external fun callMiclawNative(
         serviceToken: String,
+        userId: String,
         cUserId: String,
         bodyJson: String,
     ): String
@@ -62,6 +63,7 @@ object RustBridge {
     @JvmStatic
     external fun warmUpMiclawNative(
         serviceToken: String,
+        userId: String,
         cUserId: String,
     ): String
 
@@ -126,14 +128,14 @@ object RustBridge {
      * 同步包装，返回结果文本，抛异常时含错误信息。
      * 内部会先确保 IPv4 已钉死（挂起等待，带超时），避免冷启动走 IPv6 黑洞/默认解析。
      */
-    suspend fun callMiclaw(serviceToken: String, cUserId: String, bodyJson: String): String {
+    suspend fun callMiclaw(serviceToken: String, userId: String, cUserId: String, bodyJson: String): String {
         ensureLoaded()
         awaitMiclawV4()
         pinCachedIfAny()
         // 兜底超时：即便 Rust 原生调用因系统延迟等原因挂住，协程也会在 35s 后失败，
         // 走正常 catch→dismiss 流程，绝不让"识别中"永久卡死。
         val raw = withTimeoutOrNull(35_000) {
-            callMiclawNative(serviceToken, cUserId, bodyJson)
+            callMiclawNative(serviceToken, userId, cUserId, bodyJson)
         } ?: error("MiMo 识别超时：网络被系统延迟，请先打开一次 app 或检查网络")
         val json = JSONObject(raw)
         if (!json.optBoolean("success", false)) {
@@ -146,13 +148,13 @@ object RustBridge {
      * 执行一次暖连接（需在非 UI 线程调用）。返回是否成功。
      * 会先确保 IPv4 已钉死，再暖连接。
      */
-    suspend fun warmUpMiclaw(serviceToken: String, cUserId: String): Boolean {
+    suspend fun warmUpMiclaw(serviceToken: String, userId: String, cUserId: String): Boolean {
         ensureLoaded()
         awaitMiclawV4()
         pinCachedIfAny()
         return try {
             val raw = withTimeoutOrNull(20_000) {
-                warmUpMiclawNative(serviceToken, cUserId)
+                warmUpMiclawNative(serviceToken, userId, cUserId)
             } ?: return false
             val ok = JSONObject(raw).optBoolean("success", false)
             if (ok) lastWarmTs.set(System.currentTimeMillis())

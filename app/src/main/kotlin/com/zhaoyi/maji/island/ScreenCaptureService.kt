@@ -58,7 +58,7 @@ class ScreenCaptureService : Service() {
                 if (s != null && s.serviceToken.isNotBlank()) {
                     RustBridge.awaitMiclawV4()
                     if (!RustBridge.isWarm()) {
-                        RustBridge.warmUpMiclaw(s.serviceToken, s.cUserId)
+                        RustBridge.warmUpMiclaw(s.serviceToken, s.userId, s.cUserId)
                     }
                 }
             } catch (_: Exception) { }

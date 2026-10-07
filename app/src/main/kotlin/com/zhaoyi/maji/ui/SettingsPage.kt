@@ -72,8 +72,6 @@ import top.yukonga.miuix.kmp.icon.extended.Back
 
 @Composable
 fun SettingsPage(
-    navStyle: String = "default",
-    onNavStyleChange: (String) -> Unit = {},
     onAboutClick: () -> Unit = {},
     onPermissionCheckClick: () -> Unit = {},
     onThemeChange: (String) -> Unit = {},
@@ -90,9 +88,6 @@ fun SettingsPage(
     val themeItems = listOf("跟随系统", "浅色", "深色")
     val themeKeys = listOf("system", "light", "dark")
     val themeIdx = themeKeys.indexOf(themeMode).coerceAtLeast(0)
-    val navItems = listOf("常规", "悬浮", "液态玻璃")
-    val navKeys = listOf("default", "floating", "ios")
-    val navIdx = navKeys.indexOf(navStyle).coerceAtLeast(0)
     val accentColors = listOf(
         Color(0xFF3482FF), Color(0xFFFF5B29), Color(0xFFFFB21D), Color(0xFF36D167), Color(0xFF1ABC9C)
     )
@@ -216,10 +211,6 @@ fun SettingsPage(
                     WindowDropdownPreference(
                         items = themeItems, selectedIndex = themeIdx, title = "主题",
                         onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) }
-                    )
-                    WindowDropdownPreference(
-                        items = navItems, selectedIndex = navIdx, title = "底栏样式",
-                        onSelectedIndexChange = { onNavStyleChange(navKeys[it]) }
                     )
                     IconValueSpinnerPreference(
                         title = "主题色",
@@ -560,10 +551,11 @@ fun SettingsPage(
                                                 showMimoLogin = false
                                                 // 登录成功后立即暖连接，避免首次识别冷连接失败
                                                 scope.launch(Dispatchers.IO) {
-                                                    com.zhaoyi.maji.island.RustBridge.warmUpMiclaw(
-                                                        outcome.session.serviceToken,
-                                                        outcome.session.cUserId,
-                                                    )
+                                                com.zhaoyi.maji.island.RustBridge.warmUpMiclaw(
+                                                    outcome.session.serviceToken,
+                                                    outcome.session.userId,
+                                                    outcome.session.cUserId,
+                                                )
                                                 }
                                             }
                                             is MiclawAccountLoginClient.Outcome.CaptchaRequired -> {

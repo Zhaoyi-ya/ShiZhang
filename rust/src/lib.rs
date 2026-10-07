@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const HOST: &str = "api.miclaw.xiaomi.net";
-const MICLAW_CHAT_URL: &str = "https://api.miclaw.xiaomi.net/osbot/pc/llm/v1/chat/completions";
+const MICLAW_CHAT_URL: &str = "https://api.miclaw.xiaomi.net/osbot/pc/llm/v2/chat/completions?bizId=xiaoai_pc&featureId=common&isFirstQuery=false";
 
 /// 兜底 IPv4：冷启动 Kotlin 侧系统 DNS 解析失败时（后台网络被延迟，getaddrinfo 会无限挂起），
 /// 用这个已知可用 IP 钉死，确保 reqwest 永远走 .resolve() 直连、绝不触发系统 DNS 解析。
@@ -78,13 +78,23 @@ async fn shared_http_client() -> Result<reqwest::Client, String> {
 
 // ── MiMo API ──
 
-async fn call_miclaw(service_token: &str, c_user_id: &str, body_json: &str) -> Result<String, String> {
+/// 拼官方鉴权 Cookie：serviceToken 必带，userId/cUserId 非空才拼（官方顺序 serviceToken;userId;cUserId）。
+fn build_cookie(service_token: &str, user_id: &str, c_user_id: &str) -> String {
+    let mut parts = vec![format!("serviceToken={service_token}")];
+    let uid = user_id.trim();
+    let cuid = c_user_id.trim();
+    if !uid.is_empty() {
+        parts.push(format!("userId={uid}"));
+    }
+    if !cuid.is_empty() {
+        parts.push(format!("cUserId={cuid}"));
+    }
+    parts.join("; ")
+}
+
+async fn call_miclaw(service_token: &str, user_id: &str, c_user_id: &str, body_json: &str) -> Result<String, String> {
     let client = shared_http_client().await?;
-    let cookie = if c_user_id.trim().is_empty() {
-        format!("serviceToken={service_token}")
-    } else {
-        format!("serviceToken={service_token}; cUserId={c_user_id}")
-    };
+    let cookie = build_cookie(service_token, user_id, c_user_id);
     let body: serde_json::Value = serde_json::from_str(body_json).map_err(|e| format!("json: {e}"))?;
 
     // 透明重试：Android 后台网络偶发 RST 空闲连接导致 "error sending request"，
@@ -135,15 +145,11 @@ async fn call_miclaw(service_token: &str, c_user_id: &str, body_json: &str) -> R
 // Android 上 Rust reqwest 首次连接常因 radio 冷 / happy-eyeballs 偶发失败，
 // 这里在空闲时在后台静默预请求，把连接池暖热，正式请求即可复用 → 一次成功。
 
-const WARMUP_BODY: &str = r#"{"model":"xiaomi/mimo","stream":false,"temperature":0,"max_tokens":8,"messages":[{"role":"user","content":"ok"}]}"#;
+const WARMUP_BODY: &str = r#"{"model":"xiaomi/mimo-v2.6-flash","stream":false,"temperature":0,"max_tokens":8,"messages":[{"role":"user","content":"ok"}]}"#;
 
-async fn warm_up_miclaw(service_token: &str, c_user_id: &str) -> Result<String, String> {
+async fn warm_up_miclaw(service_token: &str, user_id: &str, c_user_id: &str) -> Result<String, String> {
     let client = shared_http_client().await?;
-    let cookie = if c_user_id.trim().is_empty() {
-        format!("serviceToken={service_token}")
-    } else {
-        format!("serviceToken={service_token}; cUserId={c_user_id}")
-    };
+    let cookie = build_cookie(service_token, user_id, c_user_id);
     let body: serde_json::Value = serde_json::from_str(WARMUP_BODY).unwrap_or(serde_json::Value::Null);
     let mut last_err = String::new();
     for attempt in 0..3 {
@@ -222,18 +228,20 @@ pub extern "system" fn Java_com_zhaoyi_maji_island_RustBridge_callMiclawNative<'
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     j_service_token: JString<'local>,
+    j_user_id: JString<'local>,
     j_c_user_id: JString<'local>,
     j_body_json: JString<'local>,
 ) -> jstring {
     ensure_logger();
     let service_token: String = env.get_string(&j_service_token).map(String::from).unwrap_or_default();
+    let user_id: String = env.get_string(&j_user_id).map(String::from).unwrap_or_default();
     let c_user_id: String = env.get_string(&j_c_user_id).map(String::from).unwrap_or_default();
     let body_json: String = env.get_string(&j_body_json).map(String::from).unwrap_or_default();
 
     log::info!("MiMo 调用 start, token_len={}", service_token.len());
     let rt = runtime();
     let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        rt.block_on(call_miclaw(&service_token, &c_user_id, &body_json))
+        rt.block_on(call_miclaw(&service_token, &user_id, &c_user_id, &body_json))
     }));
     match res {
         Ok(Ok(text)) => {
@@ -256,16 +264,18 @@ pub extern "system" fn Java_com_zhaoyi_maji_island_RustBridge_warmUpMiclawNative
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     j_service_token: JString<'local>,
+    j_user_id: JString<'local>,
     j_c_user_id: JString<'local>,
 ) -> jstring {
     ensure_logger();
     let service_token: String = env.get_string(&j_service_token).map(String::from).unwrap_or_default();
+    let user_id: String = env.get_string(&j_user_id).map(String::from).unwrap_or_default();
     let c_user_id: String = env.get_string(&j_c_user_id).map(String::from).unwrap_or_default();
 
     log::info!("warmup start, token_len={}", service_token.len());
     let rt = runtime();
     let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        rt.block_on(warm_up_miclaw(&service_token, &c_user_id))
+        rt.block_on(warm_up_miclaw(&service_token, &user_id, &c_user_id))
     }));
     match res {
         Ok(Ok(_)) => {

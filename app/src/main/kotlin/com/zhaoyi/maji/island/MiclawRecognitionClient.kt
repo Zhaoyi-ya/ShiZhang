@@ -13,8 +13,8 @@ import org.json.JSONObject
  */
 class MiclawRecognitionClient(private val context: Context) {
 
-    private val API_URL = "https://api.miclaw.xiaomi.net/osbot/pc/llm/v1/chat/completions"
-    private val MODEL = "xiaomi/mimo"
+    private val API_URL = "https://api.miclaw.xiaomi.net/osbot/pc/llm/v2/chat/completions?bizId=xiaoai_pc&featureId=common&isFirstQuery=false"
+    private val MODEL = "xiaomi/mimo-v2.6-flash"
 
     private companion object {
         /** Rust 侧非 2xx 抛出的异常格式为 "HTTP 403: {...}"，用它取回真实状态码 */
@@ -34,7 +34,7 @@ class MiclawRecognitionClient(private val context: Context) {
         AppLog.i("Mimo", "发送请求 ${API_URL} 模型=${MODEL} token=${session.serviceToken.take(10)}…")
         // 识别前若连接池已冷，静默暖连接一次，避免首次连接偶发失败
         if (!RustBridge.isWarm()) {
-            withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.cUserId) }
+            withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
         }
         var resp = post(session, payload)
         AppLog.i("Mimo", "HTTP ${resp.first}, bodyLen=${resp.second.length}")
@@ -45,7 +45,7 @@ class MiclawRecognitionClient(private val context: Context) {
                 MiclawSessionStore.save(context, session)
                 AppLog.i("Mimo", "换票成功, 重试请求")
                 if (!RustBridge.isWarm()) {
-                    withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.cUserId) }
+                    withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
                 }
                 resp = post(session, payload)
             } catch (e: Exception) {
@@ -93,7 +93,7 @@ class MiclawRecognitionClient(private val context: Context) {
             RustBridge.awaitMiclawV4()
             val payload = buildTextPayload(text)
             if (!RustBridge.isWarm()) {
-                withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.cUserId) }
+                withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
             }
             var resp = post(session, payload)
             if (resp.first == 401 && session.canRefresh) {
@@ -101,7 +101,7 @@ class MiclawRecognitionClient(private val context: Context) {
                 session = MiclawPassportClient.refresh(session)
                 MiclawSessionStore.save(context, session)
                 if (!RustBridge.isWarm()) {
-                    withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.cUserId) }
+                    withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
                 }
                 resp = post(session, payload)
             }
@@ -172,7 +172,7 @@ class MiclawRecognitionClient(private val context: Context) {
         val t0 = System.currentTimeMillis()
         Log.d("maji_dbg", "post -> callMiclaw start")
         val json = try {
-            RustBridge.callMiclaw(session.serviceToken, session.cUserId, payload.toString())
+            RustBridge.callMiclaw(session.serviceToken, session.userId, session.cUserId, payload.toString())
         } catch (e: Exception) {
             Log.d("maji_dbg", "post FAILED cost=${System.currentTimeMillis()-t0}ms: ${e.javaClass.simpleName}: ${e.message}")
             AppLog.e("MiMo", "Rust 调用失败: ${e.javaClass.simpleName}: ${e.message}")

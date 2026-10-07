@@ -8,10 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
-import com.zhaoyi.maji.ui.liquidglass.FloatingBottomBar
-import com.zhaoyi.maji.ui.liquidglass.FloatingBottomBarItem
 import com.zhaoyi.maji.ui.liquidglass.FloatingBarPosition
-import com.zhaoyi.maji.ui.liquidglass.LiquidGlassFab
 import com.zhaoyi.maji.ui.liquidglass.alignment
 import com.zhaoyi.maji.ui.ReportPage
 import androidx.compose.foundation.pager.HorizontalPager
@@ -84,14 +81,13 @@ fun MainScreen(
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
     val prefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
-    var navStyle by remember { mutableStateOf(prefs.getString("nav_style", "default") ?: "default") }
     val barPosition = FloatingBarPosition.Center
     var islandMode by remember { mutableStateOf(prefs.getString("island_mode", "xiaomi") ?: "xiaomi") }
     val onIslandModeChange: (String) -> Unit = { v ->
         islandMode = v
         prefs.edit().putString("island_mode", v).apply()
     }
-    val homeBottomPadding = if (navStyle == "floating" || navStyle == "ios") 100.dp else 72.dp
+    val homeBottomPadding = 100.dp
     var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
     var isNavigating by remember { mutableStateOf(false) }
     var navJob by remember { mutableStateOf<Job?>(null) }
@@ -206,7 +202,6 @@ fun MainScreen(
                         ) { st ->
                             when (st) {
                                 "ledger" -> ActionBar(
-                                    navStyle = navStyle,
                                     homeBackdrop = homeBackdrop,
                                     blurActive = blurActive,
                                     position = barPosition,
@@ -224,154 +219,51 @@ fun MainScreen(
                                     )
                                 )
                                 else -> {
-                                    when (navStyle) {
-                                        "floating" -> {
-                                        val floatingBarColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
-                                        val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
-                                        val isDark = isSystemInDarkTheme()
-                                        val floatingHighlight = remember(isDark) {
-                                            if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
-                                        }
-                                        FloatingNavigationBar(
-                                            modifier = if (blurActive) {
-                                                Modifier.textureBlur(
-                                                    backdrop = homeBackdrop,
-                                                    shape = floatingBarShape,
-                                                    blurRadius = 25f,
-                                                    colors = BlurDefaults.blurColors(
-                                                        blendColors = listOf(
-                                                            BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f))
-                                                        )
-                                                    ),
-                                                    highlight = floatingHighlight,
-                                                )
-                                            } else {
-                                                Modifier
-                                            },
-                                            color = floatingBarColor,
-                                            horizontalAlignment = barPosition.alignment,
-                                        ) {
-                                            FloatingNavigationBarItem(
-                                                selected = selectedTab == 0,
-                                                onClick = { switchTo(0) },
-                                                icon = MiuixIcons.BankCards, label = "记账"
-                                            )
-                                            FloatingNavigationBarItem(
-                                                selected = selectedTab == 1,
-                                                onClick = { switchTo(1) },
-                                                icon = MiuixIcons.Backup, label = "报表"
-                                            )
-                                        }
-                                        }
-                                        "ios" -> {
-                                            val iosBottom = Modifier.padding(
-                                                bottom = 12.dp + WindowInsets.navigationBars.asPaddingValues()
-                                                    .calculateBottomPadding()
-                                            )
-                                            FloatingBottomBar(
-                                                modifier = iosBottom,
-                                                position = barPosition,
-                                                selectedIndex = { selectedTab },
-                                                onSelected = { index -> switchTo(index) },
+                                    val floatingBarColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
+                                    val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
+                                    val isDark = isSystemInDarkTheme()
+                                    val floatingHighlight = remember(isDark) {
+                                        if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
+                                    }
+                                    FloatingNavigationBar(
+                                        modifier = if (blurActive) {
+                                            Modifier.textureBlur(
                                                 backdrop = homeBackdrop,
-                                                tabsCount = 2,
-                                                isBlurEnabled = blurActive,
-                                            ) {
-                                                FloatingBottomBarItem(
-                                                    onClick = { switchTo(0) },
-                                                    modifier = Modifier.defaultMinSize(minWidth = 76.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = MiuixIcons.BankCards,
-                                                        contentDescription = null,
-                                                        tint = MiuixTheme.colorScheme.onSurface
+                                                shape = floatingBarShape,
+                                                blurRadius = 25f,
+                                                colors = BlurDefaults.blurColors(
+                                                    blendColors = listOf(
+                                                        BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f))
                                                     )
-                                                Text(
-                                                    text = "记账",
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 14.sp,
-                                                    color = MiuixTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Visible
-                                                )
-                                            }
-                                                FloatingBottomBarItem(
-                                                    onClick = { switchTo(1) },
-                                                    modifier = Modifier.defaultMinSize(minWidth = 76.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = MiuixIcons.Backup,
-                                                        contentDescription = null,
-                                                        tint = MiuixTheme.colorScheme.onSurface
-                                                    )
-                                                Text(
-                                                    text = "报表",
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 14.sp,
-                                                    color = MiuixTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Visible
-                                                )
-                                            }
-                                        }
-                                        }
-                                        else -> {
-                                        val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
-                                        Box(
-                                            modifier = Modifier
-                                                .then(
-                                                    if (blurActive) {
-                                                        Modifier.textureBlur(
-                                                            backdrop = homeBackdrop,
-                                                            shape = RectangleShape,
-                                                            blurRadius = 25f,
-                                                            colors = BlurDefaults.blurColors(
-                                                                blendColors = listOf(
-                                                                    BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(0.8f))
-                                                                )
-                                                            )
-                                                        )
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
-                                                .background(barColor)
-                                        ) {
-                                            NavigationBar(color = barColor) {
-                                                NavigationBarItem(
-                                                selected = selectedTab == 0,
-                                                onClick = { switchTo(0) },
-                                                icon = MiuixIcons.BankCards, label = "记账"
+                                                ),
+                                                highlight = floatingHighlight,
                                             )
-                                                NavigationBarItem(
-                                                selected = selectedTab == 1,
-                                                onClick = { switchTo(1) },
-                                                icon = MiuixIcons.Backup, label = "报表"
-                                            )
-                                            }
-                                        }
-                                        }
+                                        } else {
+                                            Modifier
+                                        },
+                                        color = floatingBarColor,
+                                        horizontalAlignment = barPosition.alignment,
+                                    ) {
+                                        FloatingNavigationBarItem(
+                                            selected = selectedTab == 0,
+                                            onClick = { switchTo(0) },
+                                            icon = MiuixIcons.BankCards, label = "记账"
+                                        )
+                                        FloatingNavigationBarItem(
+                                            selected = selectedTab == 1,
+                                            onClick = { switchTo(1) },
+                                            icon = MiuixIcons.Backup, label = "报表"
+                                        )
                                     }
                                 }
                             }
                         }
                     },
                     floatingActionButton = {
-                        val isIos = navStyle == "ios"
                         @Composable
                         fun AddFab(onClick: () -> Unit) {
-                            if (isIos) {
-                                LiquidGlassFab(
-                                    backdrop = homeBackdrop,
-                                    isBlurEnabled = blurActive,
-                                    onClick = onClick,
-                                ) { Icon(MiuixIcons.Add, contentDescription = null, tint = Color.White) }
-                            } else {
-                                FloatingActionButton(onClick = onClick) {
-                                    Icon(MiuixIcons.Add, contentDescription = null, tint = Color.White)
-                                }
+                            FloatingActionButton(onClick = onClick) {
+                                Icon(MiuixIcons.Add, contentDescription = null, tint = Color.White)
                             }
                         }
                         if (selectedTab == 0 && !ledgerMultiSelect) {
@@ -430,11 +322,6 @@ fun MainScreen(
             }
             ScreenSettings -> NavEntry(route) {
                     SettingsPage(
-                        navStyle = navStyle,
-                        onNavStyleChange = {
-                            navStyle = it
-                            prefs.edit().putString("nav_style", it).apply()
-                        },
                     onAboutClick = { backStack.add(ScreenAbout) },
                     onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
                     onThemeChange = onThemeChange,
@@ -492,108 +379,37 @@ private fun ActionItem(spec: ActionSpec, onSurface: Color, modifier: Modifier = 
 
 @Composable
 private fun ActionBar(
-    navStyle: String,
     homeBackdrop: Backdrop,
     blurActive: Boolean,
     position: FloatingBarPosition,
     items: List<ActionSpec>,
 ) {
     val onSurface = MiuixTheme.colorScheme.onSurface
-    when (navStyle) {
-        "ios" -> {
-            // 与常规 ios 底栏一致的液态玻璃（vibrancy + 折射 lens），承载操作项。
-            // selectedIndex 传一个远小于 0 的值，让"选中指示药丸"移到屏幕外不可见──
-            // 操作栏不需要选中态，只保留液态玻璃外观与点击响应。
-            val iosBottom = Modifier.padding(
-                bottom = 12.dp + WindowInsets.navigationBars.asPaddingValues()
-                    .calculateBottomPadding()
-            )
-            FloatingBottomBar(
-                modifier = iosBottom,
-                position = position,
-                selectedIndex = { -999 },
-                onSelected = {},
+    val floatingBarColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
+    val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
+    val isDark = isSystemInDarkTheme()
+    val floatingHighlight = remember(isDark) {
+        if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
+    }
+    FloatingNavigationBar(
+        modifier = if (blurActive) {
+            Modifier.textureBlur(
                 backdrop = homeBackdrop,
-                tabsCount = items.size,
-                isBlurEnabled = blurActive,
-            ) {
-                items.forEach { spec ->
-                    FloatingBottomBarItem(onClick = { if (spec.enabled) spec.onClick() }) {
-                        Icon(
-                            imageVector = spec.icon,
-                            contentDescription = null,
-                            tint = if (spec.enabled) onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = spec.label,
-                            color = if (spec.enabled) onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Visible,
-                        )
-                    }
-                }
-            }
-        }
-        "floating" -> {
-            val floatingBarColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
-            val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
-            val isDark = isSystemInDarkTheme()
-            val floatingHighlight = remember(isDark) {
-                if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
-            }
-            FloatingNavigationBar(
-                modifier = if (blurActive) {
-                    Modifier.textureBlur(
-                        backdrop = homeBackdrop,
-                        shape = floatingBarShape,
-                        blurRadius = 25f,
-                        colors = BlurDefaults.blurColors(
-                            blendColors = listOf(
-                                BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f))
-                            )
-                        ),
-                        highlight = floatingHighlight,
+                shape = floatingBarShape,
+                blurRadius = 25f,
+                colors = BlurDefaults.blurColors(
+                    blendColors = listOf(
+                        BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f))
                     )
-                } else {
-                    Modifier
-                },
-                color = floatingBarColor,
-            ) {
-                items.forEach { ActionItem(it, onSurface, Modifier) }
-            }
-        }
-        else -> {
-            val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
-            Box(
-                modifier = Modifier
-                    .then(
-                        if (blurActive) {
-                            Modifier.textureBlur(
-                                backdrop = homeBackdrop,
-                                shape = RectangleShape,
-                                blurRadius = 25f,
-                                colors = BlurDefaults.blurColors(
-                                    blendColors = listOf(
-                                        BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(0.8f))
-                                    )
-                                )
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .background(barColor)
-            ) {
-                NavigationBar(color = barColor) {
-                    items.forEach { ActionItem(it, onSurface, Modifier.weight(1f)) }
-                }
-            }
-        }
+                ),
+                highlight = floatingHighlight,
+            )
+        } else {
+            Modifier
+        },
+        color = floatingBarColor,
+    ) {
+        items.forEach { ActionItem(it, onSurface, Modifier) }
     }
 }
 
