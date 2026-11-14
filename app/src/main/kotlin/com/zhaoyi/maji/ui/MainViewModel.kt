@@ -11,6 +11,7 @@ import com.zhaoyi.maji.data.Transaction
 import com.zhaoyi.maji.widget.MiniWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -26,6 +27,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addTransaction(t: Transaction) {
         viewModelScope.launch(Dispatchers.IO) { tDao.insert(t); refreshWidget() }
+    }
+
+    /**
+     * 等待真正落库完成的写入。供「问问」页的 add_txn 工具使用——
+     * 工具必须拿到确定结果再回话，否则模型会先声称"已记好"，而数据还没进库。
+     */
+    suspend fun insertNow(t: Transaction) {
+        withContext(Dispatchers.IO) {
+            tDao.insert(t)
+            refreshWidget()
+        }
     }
 
     fun deleteTransaction(t: Transaction) {
@@ -72,7 +84,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- 导出 / 加密备份 ----
+    // ---- 导出 ----
 
     /** 导出全部账单为通用 CSV 到用户选择的 URI（SAF）。 */
     fun exportCsv(context: Context, uri: Uri) {
@@ -84,34 +96,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 os.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
                 os.write(csv.toByteArray(StandardCharsets.UTF_8))
             }
-        }
-    }
-
-    /** 导出全部账单为密码加密 .zyk 到用户选择的 URI（SAF）。 */
-    fun exportEncryptedZip(context: Context, uri: Uri, password: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val all = tDao.getAllList()
-            val data = com.zhaoyi.maji.bill.BillBackup.encryptZyk(all, password)
-            context.contentResolver.openOutputStream(uri)?.use { os -> os.write(data) }
-        }
-    }
-
-    /** 从加密 .zyk 解密并导入账单（复用通用CSV解析 + 去重）。密码错误会反馈 error。 */
-    fun importEncryptedZip(context: Context, uri: Uri, password: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@launch
-            val csv = try {
-                com.zhaoyi.maji.bill.BillBackup.decryptZyk(bytes, password)
-            } catch (e: Exception) {
-                _importResult.value = BillImportResult(0, 0, "密码错误或文件损坏，无法解密")
-                return@launch
-            }
-            val bill = com.zhaoyi.maji.bill.BillImporters.parseCsvText(csv)
-            val existing = tDao.getAllList()
-            val toInsert = com.zhaoyi.maji.bill.BillImporters.toTransactions(bill, existing)
-            toInsert.forEach { tDao.insert(it) }
-            val duplicates = bill.transactions.size - toInsert.size
-            _importResult.value = BillImportResult(toInsert.size, bill.skipped + duplicates)
         }
     }
 

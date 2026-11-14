@@ -83,6 +83,33 @@ class MiclawRecognitionClient(private val context: Context) {
     }
 
     /**
+     * 通用对话入口：原样发送调用方组装的 payload（可以携带 tools / tool_choice 等字段）。
+     *
+     * 与 [recognizeText] 共用同一套鉴权产物：session 加载、IPv4 预热、暖连接、401 Passport 换票。
+     * 区别只在于 payload 不再固定为识别用的结构，方便「AI 问账」这类多轮工具调用复用。
+     */
+    suspend fun chatRaw(payload: JSONObject): String {
+        var session = MiclawSessionStore.load(context)
+            ?: error("请先登录小米 MiMo 账号（设置页→MiMo登录）")
+        RustBridge.awaitMiclawV4()
+        if (!RustBridge.isWarm()) {
+            withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
+        }
+        var resp = post(session, payload)
+        if (resp.first == 401 && session.canRefresh) {
+            AppLog.i("Mimo", "查账 401，尝试 Passport 换票")
+            session = MiclawPassportClient.refresh(session)
+            MiclawSessionStore.save(context, session)
+            if (!RustBridge.isWarm()) {
+                withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
+            }
+            resp = post(session, payload)
+        }
+        if (resp.first !in 200..299) error("MiMo 请求失败：HTTP ${resp.first} ${resp.second.take(300)}")
+        return resp.second
+    }
+
+    /**
      * 纯文本识别（通知正文等）：复用 Rust 桥 [RustBridge.callMiclaw] 走 MiMo 文本接口，
      * 不附带图片，因此无需图片内容审核净化；鉴权/换票逻辑与 [recognize] 一致。
      */

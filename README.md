@@ -19,7 +19,7 @@
 |------|------|------|
 | 语言 | Kotlin | 2.3.20 |
 | UI 框架 | JetBrains Compose Multiplatform | 1.11.1 |
-| 设计语言 | Miuix（HyperOS） | 0.9.3 |
+| 设计语言 | Miuix（HyperOS） | 0.9.4 |
 | 页面跳转 | AndroidX navigation3 + navigationevent | 1.1.4 / 1.1.2 |
 | 数据库 | Room + KSP | 2.8.3 |
 | 图片加载 | Coil | 2.7.0 |

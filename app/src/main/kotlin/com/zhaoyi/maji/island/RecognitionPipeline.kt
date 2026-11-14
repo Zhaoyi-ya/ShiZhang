@@ -5,6 +5,8 @@ import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import com.zhaoyi.maji.data.EXPENSE_CATEGORIES_TEXT
+import com.zhaoyi.maji.data.INCOME_CATEGORIES_TEXT
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -96,28 +98,30 @@ object RecognitionPipeline {
         }
 
     /** 当前是否选择「小米 MiMo」后端（默认 mimo，保持原行为）。 */
-    private fun isMimoBackend(context: Context): Boolean {
+    internal fun isMimoBackend(context: Context): Boolean {
         val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
         return prefs.getString("recognition_backend", "mimo") != "openai"
     }
 
-    /** 读取 OpenAI 兼容后端的接口配置，未配置 API Key 时直接报错。 */
-    private fun readOpenAiConfig(context: Context): OpenAiConfig {
+    /** 读取 OpenAI 兼容后端的接口配置，未配置 API 地址 / 模型 / Key 时直接报错。 */
+    internal fun readOpenAiConfig(context: Context): OpenAiConfig {
         val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
-        val apiUrl = prefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions")!!
+        val apiUrl = prefs.getString("api_url", "")!!
         val apiKey = prefs.getString("api_key", "")!!
-        val model = prefs.getString("model", "mimo-v2.5")!!
-        require(apiKey.isNotBlank()) { "未配置 API Key（请先在「设置 → 大模型配置」中填写 OpenAI 兼容接口信息）" }
+        val model = prefs.getString("model", "")!!
+        require(apiUrl.isNotBlank()) { "未配置 API 地址（请先在「设置 → 大模型配置 → OpenAI 兼容」中填写接口信息）" }
+        require(model.isNotBlank()) { "未配置模型名称（请先在「设置 → 大模型配置 → OpenAI 兼容」中填写模型名称）" }
+        require(apiKey.isNotBlank()) { "未配置 API Key（请先在「设置 → 大模型配置 → OpenAI 兼容」中填写接口信息）" }
         return OpenAiConfig(apiUrl, apiKey, model)
     }
 
-    private data class OpenAiConfig(
+    internal data class OpenAiConfig(
         val apiUrl: String,
         val apiKey: String,
         val model: String,
     )
 
-    private suspend fun post(apiUrl: String, apiKey: String, payload: JSONObject): String {
+    internal suspend fun post(apiUrl: String, apiKey: String, payload: JSONObject): String {
         return try {
             val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -193,7 +197,10 @@ object RecognitionPipeline {
         val store = o.optString("storeName", "").trim().takeIf { it != "null" } ?: ""
         val amount = o.optString("orderAmount", "").trim().takeIf { it != "null" } ?: ""
         val item = o.optString("itemName", "").trim().takeIf { it != "null" } ?: ""
-        val category = o.optString("category", "").trim().takeIf { it != "null" } ?: "其他"
+        val rawCategory = o.optString("category", "").trim().takeIf { it != "null" } ?: "其他"
+        // 提示词已经限定清单，这里再收敛一次：清单外的分类一律映射/落到「其他」，
+        // 否则编辑账单时 indexOf 找不到会被静默改成第一项。
+        val category = com.zhaoyi.maji.data.normalizeCategory(rawCategory, txnType)
         val dateStr = o.optString("date", "").trim().takeIf { it != "null" && it.isNotBlank() }
         val timeStr = o.optString("time", "").trim().takeIf { it != "null" && it.isNotBlank() }
         val happenedAt = parseDateTime(dateStr, timeStr) ?: System.currentTimeMillis()
@@ -365,7 +372,7 @@ object RecognitionPipeline {
      * 重点约束了"什么不是金额"——柜号、重量、时长、条件费率、电话号等数字
      * 不得当作 orderAmount，避免无关通知被误记成账单。
      */
-    const val DEFAULT_PROMPT = """你是订单与账单信息提取引擎。输入可能是截图，或一段通知/短信文本。请从中提取订单与"已发生的"资金变动，输出严格受控的 JSON。
+    val DEFAULT_PROMPT = """你是订单与账单信息提取引擎。输入可能是截图，或一段通知/短信文本。请从中提取订单与"已发生的"资金变动，输出严格受控的 JSON。
 
 最高优先级规则（不可违反）：
 1. 仅输出纯 JSON。禁止 Markdown、代码块、解释文字。
@@ -382,7 +389,7 @@ object RecognitionPipeline {
 - storeName: 门店/商家名（仅门店名，去掉品牌前缀）
 - orderAmount: 仅当"已经发生的资金变动"才填写，格式含符号如 "¥156.40"
 - itemName: 商品名（取第一个）
-- category: 记账分类（餐饮/交通/购物/居家/娱乐/医疗/服饰/日用/其他）
+- category: 记账分类。支出用（${EXPENSE_CATEGORIES_TEXT}），收入用（${INCOME_CATEGORIES_TEXT}）；只能原样取其中一个，不要自创
 - date: 该笔记录自身显示的日期（如 2026-08-01 或 8月1日）；星期几换算本周日期；今天/昨天/前天同理；禁止用当前日期占位，也禁止留空
 - time: 该笔记录自身显示的时间（如 16:30）
 

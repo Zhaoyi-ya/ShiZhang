@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zhaoyi.maji.data.Transaction
+import com.zhaoyi.maji.data.categoriesFor
 import com.zhaoyi.maji.data.TransactionType
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -48,11 +49,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-
-private val EXPENSE_CATEGORIES = listOf("餐饮", "交通", "购物", "居家", "娱乐", "医疗", "通讯", "转账", "其他")
-private val INCOME_CATEGORIES = listOf("转账收款", "工资", "红包", "理财收益", "其他")
-private fun categoriesFor(type: TransactionType) =
-    if (type == TransactionType.EXPENSE) EXPENSE_CATEGORIES else INCOME_CATEGORIES
 
 private const val DATE_PICKER_DAY_RANGE = 20000 // about ±55 years
 

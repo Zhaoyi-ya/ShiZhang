@@ -6,6 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
 import com.zhaoyi.maji.ui.liquidglass.FloatingBarPosition
@@ -18,7 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +44,7 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.squircle.squircleBackground
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.activity.compose.BackHandler
 import com.zhaoyi.maji.AppLaunchRequests
@@ -49,10 +55,10 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.snapshots.SnapshotStateList
-import androidx.navigation3.runtime.NavEntry
-import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.ui.NavDisplay
-import androidx.navigation3.ui.NavDisplayTransitionEffects
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -75,8 +81,10 @@ fun MainScreen(
     onAccentColorChange: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 2 })
+    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
     val scope = rememberCoroutineScope()
+    // 账本书籍数据：问账页需要全量列表做本地聚合，统一在顶层收集一次
+    val transactions by viewModel.transactions.collectAsState()
     var showAddTransaction by remember { mutableStateOf(false) }
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
@@ -150,8 +158,8 @@ fun MainScreen(
     var ledgerMultiSelect by remember { mutableStateOf(false) }
     var ledgerSelected = remember { mutableStateListOf<String>() }
 
-    // ---- 页面导航栈：直接用 Miuix 的 NavDisplay，关于页作为独立 Scene ----
-    val backStack = remember { mutableStateListOf<ScreenRoute>(ScreenMain) }
+    // ---- 页面导航栈：直接用 Miuix 0.9.4 的 NavDisplay（top.yukonga.miuix.kmp.nav）----
+    val backStack = remember { mutableStateListOf<NavKey>(ScreenMain) }
     val popAbout: () -> Unit = {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
@@ -181,10 +189,10 @@ fun MainScreen(
                 else -> (context as? android.app.Activity)?.finish()
             }
         },
-        transitionEffects = NavDisplayTransitionEffects.Default,
-    ) { route ->
-        when (route) {
-            ScreenMain -> NavEntry(route) {
+        // 与旧版 NavDisplayTransitionEffects.Default 等价：开启圆角裁剪、按设备屏幕圆角取值、暗化 0.5
+        effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+    ) {
+        entry<ScreenMain> {
                 val surfaceColor = MiuixTheme.colorScheme.surface
                 val homeBackdrop = rememberLayerBackdrop {
                     drawRect(surfaceColor)
@@ -225,7 +233,7 @@ fun MainScreen(
                                     val floatingHighlight = remember(isDark) {
                                         if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
                                     }
-                                    FloatingNavigationBar(
+                                    HomeBottomBar(
                                         modifier = if (blurActive) {
                                             Modifier.textureBlur(
                                                 backdrop = homeBackdrop,
@@ -242,7 +250,7 @@ fun MainScreen(
                                             Modifier
                                         },
                                         color = floatingBarColor,
-                                        horizontalAlignment = barPosition.alignment,
+                                        onAddClick = { showAddTransaction = true },
                                     ) {
                                         FloatingNavigationBarItem(
                                             selected = selectedTab == 0,
@@ -254,22 +262,16 @@ fun MainScreen(
                                             onClick = { switchTo(1) },
                                             icon = MiuixIcons.Backup, label = "报表"
                                         )
+                                        FloatingNavigationBarItem(
+                                            selected = selectedTab == 2,
+                                            onClick = { switchTo(2) },
+                                            icon = MiuixIcons.Album, label = "问问"
+                                        )
                                     }
                                 }
                             }
                         }
                     },
-                    floatingActionButton = {
-                        @Composable
-                        fun AddFab(onClick: () -> Unit) {
-                            FloatingActionButton(onClick = onClick) {
-                                Icon(MiuixIcons.Add, contentDescription = null, tint = Color.White)
-                            }
-                        }
-                        if (selectedTab == 0 && !ledgerMultiSelect) {
-                            AddFab { showAddTransaction = true }
-                        }
-                    }
                 ) { innerPadding ->
                     Box(Modifier.fillMaxSize().layerBackdrop(homeBackdrop)) {
                     // 多选状态下，安卓返回键先退出多选，而不是直接退出 App
@@ -300,6 +302,11 @@ fun MainScreen(
                                 bottomPadding = homeBottomPadding,
                                 onSettingsClick = { backStack.add(ScreenSettings) }
                             )
+                            2 -> AskPage(
+                                transactions = transactions,
+                                onSettingsClick = { backStack.add(ScreenSettings) },
+                                onInsert = { viewModel.insertNow(it) }
+                            )
                         }
                     }
 
@@ -310,37 +317,36 @@ fun MainScreen(
                     )
                     }
                 }
-            }
-            ScreenAbout -> NavEntry(route) {
-                AboutPage(onBack = popAbout, onLicenseClick = { backStack.add(ScreenLicense) })
-            }
-            ScreenLicense -> NavEntry(route) {
-                LicensePage(onBack = popLicense)
-            }
-            ScreenPermissionCheck -> NavEntry(route) {
-                PermissionCheckPage(onBack = popPermissionCheck)
-            }
-            ScreenSettings -> NavEntry(route) {
-                    SettingsPage(
-                    onAboutClick = { backStack.add(ScreenAbout) },
-                    onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
-                    onThemeChange = onThemeChange,
-                    onAccentColorChange = { accent ->
-                        genPrefs.edit().putString("accent_color", accent).apply()
-                        (context as? android.app.Activity)?.recreate()
-                    },
-                    onBack = popSettings,
-                    refreshKey = 0,
-                    islandMode = islandMode,
-                    onIslandModeChange = onIslandModeChange,
-                    onNotifySettingsClick = { backStack.add(ScreenNotifySettings) },
-                )
-            }
-            ScreenNotifySettings -> NavEntry(route) {
-                NotifySettingsPage(
-                    onBack = popNotifySettings,
-                )
-            }
+        }
+        entry<ScreenAbout> {
+            AboutPage(onBack = popAbout, onLicenseClick = { backStack.add(ScreenLicense) })
+        }
+        entry<ScreenLicense> {
+            LicensePage(onBack = popLicense)
+        }
+        entry<ScreenPermissionCheck> {
+            PermissionCheckPage(onBack = popPermissionCheck)
+        }
+        entry<ScreenSettings> {
+            SettingsPage(
+                onAboutClick = { backStack.add(ScreenAbout) },
+                onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
+                onThemeChange = onThemeChange,
+                onAccentColorChange = { accent ->
+                    genPrefs.edit().putString("accent_color", accent).apply()
+                    (context as? android.app.Activity)?.recreate()
+                },
+                onBack = popSettings,
+                refreshKey = 0,
+                islandMode = islandMode,
+                onIslandModeChange = onIslandModeChange,
+                onNotifySettingsClick = { backStack.add(ScreenNotifySettings) },
+            )
+        }
+        entry<ScreenNotifySettings> {
+            NotifySettingsPage(
+                onBack = popNotifySettings,
+            )
         }
     }
 }
@@ -373,6 +379,89 @@ private fun ActionItem(spec: ActionSpec, onSurface: Color, modifier: Modifier = 
             color = color,
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** 悬浮底栏高度：药丸与右侧圆形「+」按钮共用，保证两者完全等高。 */
+private val FloatBarHeight = 52.dp
+
+/**
+ * 首页底部悬浮栏：左侧是 tab 药丸（沿用 Miuix 的 FloatingNavigationBarItem），
+ * 右侧是独立的圆形「记一笔」按钮，与药丸等高、留 12dp 间距。
+ *
+ * 之所以不用 Miuix 的 FloatingNavigationBar：它内部是 fillMaxWidth 的 Column，
+ * 药丸宽度由内容自适应且整体占满一行，无法在它右侧再挂一个兄弟元素，
+ * 因此这里按同样的视觉规则（squircle 背景、投影、模糊、底部安全区）重写了一层外壳。
+ */
+@Composable
+private fun HomeBottomBar(
+    modifier: Modifier = Modifier,
+    color: Color,
+    onAddClick: () -> Unit,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val cornerRadius = FloatingToolbarDefaults.CornerRadius
+    val shape = RoundedCornerShape(cornerRadius)
+    val navBottom = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+        .asPaddingValues().calculateBottomPadding()
+    // 与 Miuix 一致的悬浮高度：有导航栏时 26dp + 导航栏，否则 36dp
+    val bottomPadding = if (navBottom > 0.dp) 26.dp + navBottom else 36.dp
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = bottomPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+    ) {
+        Row(
+            modifier = Modifier
+                .height(FloatBarHeight)
+                .dropShadow(
+                    shape = shape,
+                    shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = 0.2f),
+                )
+                .squircleBackground(color = color, cornerRadius = cornerRadius)
+                .then(modifier)
+                .padding(horizontal = FloatingNavigationBarDefaults.HorizontalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FloatingNavigationBarDefaults.ItemSpacing),
+            content = content,
+        )
+        // 「+」常驻：不随 tab 切换增删，避免底栏整体宽度变化导致位置跳动
+        AddCircleButton(onClick = onAddClick)
+    }
+}
+
+/** 底栏右侧的圆形「记一笔」按钮，直径与底栏高度一致。 */
+@Composable
+private fun AddCircleButton(onClick: () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    Box(
+        modifier = Modifier
+            .size(FloatBarHeight)
+            .dropShadow(
+                shape = CircleShape,
+                shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = 0.2f),
+            )
+            .clip(CircleShape)
+            .background(
+                MiuixTheme.colorScheme.primary.copy(alpha = if (pressed) 0.72f else 1f)
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = MiuixIcons.Add,
+            contentDescription = "记一笔",
+            tint = Color.White,
+            modifier = Modifier.size(24.dp),
         )
     }
 }

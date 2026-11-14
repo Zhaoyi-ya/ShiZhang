@@ -68,7 +68,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 
 @Composable
 fun SettingsPage(
@@ -102,25 +102,12 @@ fun SettingsPage(
         )
     }
 
-    // 导出 / 导入 多选项弹窗与密码弹窗状态（必须在 launcher 之前声明，lambda 才能捕获）
-    var exportIndex by remember { mutableStateOf(-1) }
-    var showExportPassword by remember { mutableStateOf(false) }
-    var exportPassword by remember { mutableStateOf("") }
-    var showImportPassword by remember { mutableStateOf(false) }
-    var importPassword by remember { mutableStateOf("") }
-    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    // 账单导入多选项弹窗状态（必须在 launcher 之前声明，lambda 才能捕获）
 
     // 导出：SAF 选保存位置
     val csvExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri -> if (uri != null) vm.exportCsv(ctx, uri) }
-    val zykExportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri -> if (uri != null) vm.exportEncryptedZip(ctx, uri, exportPassword) }
-    // 导入：SAF 选加密 .zyk，选完进入输入密码弹窗
-    val zykImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri -> if (uri != null) { pendingImportUri = uri; showImportPassword = true } }
 
     // 账单导入：二选一（支付宝 CSV / 微信 XLSX），复用 GetContent 选文件
     var billImportIndex by remember { mutableStateOf(-1) }
@@ -149,8 +136,8 @@ fun SettingsPage(
     val recPrefs = ctx.getSharedPreferences("recognition", android.content.Context.MODE_PRIVATE)
     var showApiConfig by remember { mutableStateOf(false) }
     var apiKey by remember { mutableStateOf(recPrefs.getString("api_key", "") ?: "") }
-    var apiUrl by remember { mutableStateOf(recPrefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions") ?: "") }
-    var modelName by remember { mutableStateOf(recPrefs.getString("model", "mimo-v2.5") ?: "") }
+    var apiUrl by remember { mutableStateOf(recPrefs.getString("api_url", "") ?: "") }
+    var modelName by remember { mutableStateOf(recPrefs.getString("model", "") ?: "") }
 
     // MiMo 登录状态
     var showMimoLogin by remember { mutableStateOf(false) }
@@ -184,7 +171,7 @@ fun SettingsPage(
                     barColor = barColor,
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(MiuixIcons.Back, contentDescription = "返回")
+                            Icon(MiuixIcons.ChevronBackward, contentDescription = "返回")
                         }
                     },
                 )
@@ -265,34 +252,24 @@ fun SettingsPage(
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
                     WindowDropdownPreference(
                         title = "导入账单",
-                        summary = "从支付宝 / 微信 / 通用CSV / 加密zyk 导入",
-                        items = listOf("支付宝账单", "微信账单", "通用CSV", "加密zyk"),
+                        summary = "从支付宝 / 微信 / 通用CSV 导入",
+                        items = listOf("支付宝账单", "微信账单", "通用CSV"),
                         selectedIndex = billImportIndex,
                         onSelectedIndexChange = { index ->
                             when (index) {
                                 0 -> pendingPlatform = BillPlatform.ALIPAY
                                 1 -> pendingPlatform = BillPlatform.WECHAT
                                 2 -> pendingPlatform = BillPlatform.GENERIC
-                                3 -> { zykImportLauncher.launch("*/*") }
                                 else -> {}
                             }
-                            if (index < 3) billLauncher.launch("*/*")
+                            if (index in 0..2) billLauncher.launch("*/*")
                             billImportIndex = -1
                         },
                     )
-                    WindowDropdownPreference(
+                    ArrowPreference(
                         title = "导出数据",
-                        summary = "导出为通用CSV 或 加密备份",
-                        items = listOf("导出通用CSV（未加密）", "导出加密格式（仅本APP可用）"),
-                        selectedIndex = exportIndex,
-                        onSelectedIndexChange = { index ->
-                            when (index) {
-                                0 -> csvExportLauncher.launch("maji_transactions.csv")
-                                1 -> showExportPassword = true
-                                else -> {}
-                            }
-                            exportIndex = -1
-                        },
+                        summary = "导出全部账单为通用CSV（未加密）",
+                        onClick = { csvExportLauncher.launch("maji_transactions.csv") },
                     )
                 }
             }
@@ -339,8 +316,8 @@ fun SettingsPage(
                                 showMimoLogin = true
                             } else {
                                 // 打开时重新载入已有配置，确保自动填入
-                                apiUrl = recPrefs.getString("api_url", "https://api.xiaomimimo.com/v1/chat/completions") ?: ""
-                                modelName = recPrefs.getString("model", "mimo-v2.5") ?: ""
+                                apiUrl = recPrefs.getString("api_url", "") ?: ""
+                                modelName = recPrefs.getString("model", "") ?: ""
                                 apiKey = recPrefs.getString("api_key", "") ?: ""
                                 showApiConfig = true
                             }
@@ -426,36 +403,6 @@ fun SettingsPage(
                     }
                 }
             }
-        )
-
-    // 导出加密：设置密码
-    PasswordDialog(
-        show = showExportPassword,
-        title = "设置密码",
-            warning = "您设置的密码不会保存在任何一个地方，您必须记住这个密码，否则导出的账单数据将无法再次导入",
-            confirmText = "下一步",
-            password = exportPassword,
-            onPasswordChange = { exportPassword = it },
-            onConfirm = {
-                showExportPassword = false
-                zykExportLauncher.launch("maji_backup.zyk")
-            },
-            onDismiss = { showExportPassword = false },
-        )
-
-    // 导入加密：输入密码
-    PasswordDialog(
-        show = showImportPassword,
-        title = "输入密码",
-            confirmText = "导入",
-            password = importPassword,
-            onPasswordChange = { importPassword = it },
-            onConfirm = {
-                showImportPassword = false
-                pendingImportUri?.let { vm.importEncryptedZip(ctx, it, importPassword) }
-                pendingImportUri = null
-            },
-            onDismiss = { showImportPassword = false; pendingImportUri = null },
         )
 
     // MiMo 登录弹窗
@@ -585,57 +532,7 @@ fun SettingsPage(
 
 }
 
-// ---- 导出 / 导入 弹窗辅助组件 ----
-
-/** 输入密码的弹窗：标题 + 可选警告语（summary）+ 密码输入框 + 取消/确认 */
-@Composable
-private fun PasswordDialog(
-    show: Boolean,
-    title: String,
-    warning: String? = null,
-    confirmText: String,
-    password: String,
-    onPasswordChange: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    WindowDialog(
-        show = show,
-        title = title,
-        summary = warning,
-        onDismissRequest = onDismiss,
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            TextField(
-                value = password,
-                onValueChange = onPasswordChange,
-                label = "密码",
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(20.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                TextButton(
-                    text = "取消",
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(20.dp))
-                TextButton(
-                    text = confirmText,
-                    onClick = onConfirm,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    enabled = password.isNotBlank(),
-                )
-            }
-        }
-    }
-}
+// ---- 辅助组件 ----
 
 private class RoundedRectanglePainter(
     private val color: Color,

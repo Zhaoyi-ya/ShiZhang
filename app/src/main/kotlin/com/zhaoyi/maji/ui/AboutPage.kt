@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,7 +57,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -69,14 +70,6 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
         try { ctx.packageManager.getPackageInfo(ctx.packageName, 0) } catch (e: Exception) { null }
     }
     val versionName = pkgInfo?.versionName ?: "unknown"
-    val versionCode = pkgInfo?.let {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            it.longVersionCode.toString()
-        } else {
-            @Suppress("DEPRECATION") it.versionCode.toString()
-        }
-    } ?: "unknown"
-    val buildValue = "v$versionName ($versionCode)"
 
     val isDark = isSystemInDarkTheme()
     val blurSupported = isRuntimeShaderSupported()
@@ -179,7 +172,7 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                     titleColor = titleColor,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        IconButton(onClick = onBack) { Icon(MiuixIcons.Back, "返回") }
+                        IconButton(onClick = onBack) { Icon(MiuixIcons.ChevronBackward, "返回") }
                     },
                 )
             }
@@ -268,11 +261,14 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(headerHeightDp + 126.dp),
+                                // 卡片整体下移，定位对齐 Miuix 示例关于页：
+                                // 除 logo 高度外再让出「顶栏 52dp + logo 额外留白 40dp」
+                                .height(headerHeightDp + 92.dp + 126.dp),
                         )
                     }
                     item(key = "cards") {
                         val clipboard = LocalClipboardManager.current
+                        val uriHandler = LocalUriHandler.current
                         val valueStyle = MiuixTheme.textStyles.body2.fontSize
                         val valueColor = MiuixTheme.colorScheme.onSurfaceVariantActions
                         Card(
@@ -295,11 +291,11 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                             },
                         ) {
                             ArrowPreference(
-                                title = "包名",
+                                title = "作者",
                                 endActions = {
-                                    Text("com.zhaoyi.maji", fontSize = valueStyle, color = valueColor)
+                                    Text("Zhaoyi-ya", fontSize = valueStyle, color = valueColor)
                                 },
-                                onClick = { clipboard.setText(AnnotatedString("com.zhaoyi.maji")) },
+                                onClick = { clipboard.setText(AnnotatedString("Zhaoyi-ya")) },
                             )
                             ArrowPreference(
                                 title = "版本",
@@ -309,11 +305,11 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                                 onClick = { clipboard.setText(AnnotatedString(versionName)) },
                             )
                             ArrowPreference(
-                                title = "构建",
+                                title = "开源地址",
                                 endActions = {
-                                    Text(buildValue, fontSize = valueStyle, color = valueColor)
+                                    Text("GitHub", fontSize = valueStyle, color = valueColor)
                                 },
-                                onClick = { clipboard.setText(AnnotatedString(buildValue)) },
+                                onClick = { uriHandler.openUri("https://github.com/Zhaoyi-ya/maji") },
                             )
                             ArrowPreference(
                                 title = "第三方开源许可",

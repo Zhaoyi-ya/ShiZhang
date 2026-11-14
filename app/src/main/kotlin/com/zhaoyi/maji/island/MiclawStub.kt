@@ -38,10 +38,10 @@ abstract class MiclawStub : Binder() {
         private const val TRANSACTION_getSessionJson = 1
         private const val TRANSACTION_destroy = 2
 
-        fun asInterface(binder: IBinder?): IMiclawProxy? = binder?.let {
-            val iin = it.queryLocalInterface(DESCRIPTOR)
-            if (iin is IMiclawProxy) iin else IMiclawProxy(it)
-        }
+        // queryLocalInterface 返回 IInterface?，而 IMiclawProxy 是客户端侧 Binder 代理、
+        // 不实现 IInterface，因此本地接口分支恒不成立（Kotlin 2.4 已把它升级为编译错误）。
+        // 同进程时 transact 会直接回调本地 onTransact，行为与原逻辑一致。
+        fun asInterface(binder: IBinder?): IMiclawProxy? = binder?.let { IMiclawProxy(it) }
     }
 }
 

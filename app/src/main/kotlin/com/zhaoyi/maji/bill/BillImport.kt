@@ -45,11 +45,6 @@ object BillImporters {
         }
     }
 
-    /** 直接解析一段 CSV 文本（通用格式），供加密备份解密后的内容复用通用CSV解析逻辑。 */
-    fun parseCsvText(text: String): ParsedBill {
-        return parseGenericRows(readCsvToRows(text.toByteArray(Charsets.UTF_8)))
-    }
-
     // ---------------------------------------------------------------- CSV
 
     private fun readCsvToRows(bytes: ByteArray): List<List<String>> {

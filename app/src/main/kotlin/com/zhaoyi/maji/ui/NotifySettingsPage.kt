@@ -61,7 +61,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
@@ -148,7 +148,7 @@ fun NotifySettingsPage(
                             }
                         }) {
                             Icon(
-                                if (multiSelect) MiuixIcons.Close else MiuixIcons.Back,
+                                if (multiSelect) MiuixIcons.Close else MiuixIcons.ChevronBackward,
                                 contentDescription = if (multiSelect) "退出多选" else "返回",
                             )
                         }

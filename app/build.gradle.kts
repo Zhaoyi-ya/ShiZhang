@@ -64,8 +64,10 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        // Miuix 0.9.4 以 JVM target 21 编译，其 entry<T> 为 inline 函数，
+        // 本模块必须以 21 编译才能内联（否则报 Cannot inline bytecode built with JVM target 21）。
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     buildFeatures {
@@ -75,30 +77,31 @@ android {
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
 }
 
 dependencies {
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-navigation3-ui-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.3")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
 
     // 渐进模糊（Progressive blur）：Haze 库，用于设置「模糊样式=渐进」时替换 Miuix 默认毛玻璃
     implementation("dev.chrisbanes.haze:haze:1.7.2")
 
-    // 页面层级跳转（关于页等）直接使用 Miuix 的 NavDisplay，动画与示例 app 完全一致
-    implementation("androidx.navigation3:navigation3-runtime:1.1.4")
+    // 页面层级跳转：Miuix 0.9.4 起导航为自研实现（top.yukonga.miuix.kmp.nav），
+    // 取代 0.9.3 里 fork 自 AndroidX navigation3 的 miuix-navigation3-ui。
+    implementation("top.yukonga.miuix.kmp:miuix-nav-android:0.9.4")
     implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
 
-    implementation("org.jetbrains.compose.runtime:runtime:1.11.1")
-    implementation("org.jetbrains.compose.foundation:foundation:1.11.1")
-    implementation("org.jetbrains.compose.material3:material3:1.9.0")
+    implementation("org.jetbrains.compose.runtime:runtime:1.12.0")
+    implementation("org.jetbrains.compose.foundation:foundation:1.12.0")
+    // Compose Multiplatform 1.12.0 的 material3 包装版本为 1.12.0-alpha03（1.12.0 不存在）
+    implementation("org.jetbrains.compose.material3:material3:1.12.0-alpha03")
     implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
-    implementation("org.jetbrains.compose.ui:ui:1.11.1")
-    implementation("org.jetbrains.compose.ui:ui-graphics:1.11.1")
-    implementation("org.jetbrains.compose.ui:ui-tooling-preview:1.11.1")
+    implementation("org.jetbrains.compose.ui:ui:1.12.0")
+    implementation("org.jetbrains.compose.ui:ui-graphics:1.12.0")
+    implementation("org.jetbrains.compose.ui:ui-tooling-preview:1.12.0")
 
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.13.1")
@@ -116,7 +119,7 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
-    debugImplementation("org.jetbrains.compose.ui:ui-tooling:1.11.1")
+    debugImplementation("org.jetbrains.compose.ui:ui-tooling:1.12.0")
 }
 
 tasks.register("printLifecycleCp") {
