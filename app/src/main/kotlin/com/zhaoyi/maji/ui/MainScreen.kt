@@ -11,8 +11,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
-import com.zhaoyi.maji.ui.liquidglass.FloatingBarPosition
-import com.zhaoyi.maji.ui.liquidglass.alignment
 import com.zhaoyi.maji.ui.ReportPage
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -72,31 +70,33 @@ private data object ScreenLicense : ScreenRoute
 private data object ScreenPermissionCheck : ScreenRoute
 private data object ScreenNotifySettings : ScreenRoute
 
+/** 记住上次记账用的账户，新建时默认选中 */
+private const val LAST_ACCOUNT_KEY = "last_account_id"
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel = viewModel(),
-    initialTab: Int = 0,
     onThemeChange: (String) -> Unit = {},
     onAccentColorChange: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
+    val pagerState = rememberPagerState(pageCount = { 4 })
     val scope = rememberCoroutineScope()
     // 账本书籍数据：问账页需要全量列表做本地聚合，统一在顶层收集一次
     val transactions by viewModel.transactions.collectAsState()
+    val accounts by viewModel.accounts.collectAsState()
     var showAddTransaction by remember { mutableStateOf(false) }
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
     val prefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
-    val barPosition = FloatingBarPosition.Center
     var islandMode by remember { mutableStateOf(prefs.getString("island_mode", "xiaomi") ?: "xiaomi") }
     val onIslandModeChange: (String) -> Unit = { v ->
         islandMode = v
         prefs.edit().putString("island_mode", v).apply()
     }
     val homeBottomPadding = 100.dp
-    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var isNavigating by remember { mutableStateOf(false) }
     var navJob by remember { mutableStateOf<Job?>(null) }
     var navSeq by remember { mutableIntStateOf(0) }
@@ -145,17 +145,18 @@ fun MainScreen(
                         switchTo(0)
                         pendingEditTxnId = req.txnId
                     }
-                    is AppLaunchRequests.OpenReport -> switchTo(1)
-                    is AppLaunchRequests.OpenNewTxn -> {
-                        // 桌面小组件「+」→ 直接弹出「记一笔」新建面板
-                        showAddTransaction = true
-                    }
                 }
         }
     }
 
     // ---- 多选状态（记账） ----
     var ledgerMultiSelect by remember { mutableStateOf(false) }
+    // 账户页多选（与记账页各管一套，互不影响）
+    var accountMultiSelect by remember { mutableStateOf(false) }
+    val accountSelected = remember { mutableStateListOf<String>() }
+    // 账户编辑弹窗：FAB 与列表点击都往这里塞数据
+    var accountEditing by remember { mutableStateOf<com.zhaoyi.maji.data.Account?>(null) }
+    var showAccountDialog by remember { mutableStateOf(false) }
     var ledgerSelected = remember { mutableStateListOf<String>() }
 
     // ---- 页面导航栈：直接用 Miuix 0.9.4 的 NavDisplay（top.yukonga.miuix.kmp.nav）----
@@ -181,6 +182,7 @@ fun MainScreen(
         onBack = {
             when {
                 ledgerMultiSelect -> { ledgerMultiSelect = false; ledgerSelected.clear() }
+                accountMultiSelect -> { accountMultiSelect = false; accountSelected.clear() }
                 backStack.size > 1 && backStack.last() is ScreenSettings -> popSettings()
                 backStack.size > 1 && backStack.last() is ScreenAbout -> popAbout()
                 backStack.size > 1 && backStack.last() is ScreenLicense -> popLicense()
@@ -202,7 +204,11 @@ fun MainScreen(
                 Scaffold(
                     bottomBar = {
                         AnimatedContent(
-                            targetState = if (ledgerMultiSelect) "ledger" else "tabs",
+                            targetState = when {
+                                ledgerMultiSelect -> "ledger"
+                                accountMultiSelect -> "account"
+                                else -> "tabs"
+                            },
                             transitionSpec = {
                                 fadeIn(tween(280)) + slideInVertically(initialOffsetY = { it }) togetherWith
                                     fadeOut(tween(280)) + slideOutVertically(targetOffsetY = { it })
@@ -212,7 +218,6 @@ fun MainScreen(
                                 "ledger" -> ActionBar(
                                     homeBackdrop = homeBackdrop,
                                     blurActive = blurActive,
-                                    position = barPosition,
                                     items = listOf(
                                         ActionSpec("取消", MiuixIcons.Close, { ledgerMultiSelect = false; ledgerSelected.clear() }),
                                         ActionSpec(
@@ -223,6 +228,23 @@ fun MainScreen(
                                                 ledgerMultiSelect = false; ledgerSelected.clear()
                                             },
                                             enabled = ledgerSelected.isNotEmpty()
+                                        )
+                                    )
+                                )
+                                "account" -> ActionBar(
+                                    homeBackdrop = homeBackdrop,
+                                    blurActive = blurActive,
+                                    items = listOf(
+                                        ActionSpec("取消", MiuixIcons.Close, { accountMultiSelect = false; accountSelected.clear() }),
+                                        ActionSpec(
+                                            "删除(${accountSelected.size})",
+                                            MiuixIcons.Delete,
+                                            {
+                                                val targets = accounts.filter { it.id in accountSelected }
+                                                scope.launch { viewModel.removeAccounts(targets) }
+                                                accountMultiSelect = false; accountSelected.clear()
+                                            },
+                                            enabled = accountSelected.isNotEmpty()
                                         )
                                     )
                                 )
@@ -250,22 +272,35 @@ fun MainScreen(
                                             Modifier
                                         },
                                         color = floatingBarColor,
-                                        onAddClick = { showAddTransaction = true },
+                                        onAddClick = {
+                                            if (selectedTab == 1) {
+                                                // 账户页：添加账户
+                                                accountEditing = null
+                                                showAccountDialog = true
+                                            } else {
+                                                showAddTransaction = true
+                                            }
+                                        },
                                     ) {
                                         FloatingNavigationBarItem(
                                             selected = selectedTab == 0,
                                             onClick = { switchTo(0) },
-                                            icon = MiuixIcons.BankCards, label = "记账"
+                                            icon = MiuixIcons.Notes, label = "记账"
                                         )
                                         FloatingNavigationBarItem(
                                             selected = selectedTab == 1,
                                             onClick = { switchTo(1) },
-                                            icon = MiuixIcons.Backup, label = "报表"
+                                            icon = MiuixIcons.BankCards, label = "账户"
                                         )
                                         FloatingNavigationBarItem(
                                             selected = selectedTab == 2,
                                             onClick = { switchTo(2) },
-                                            icon = MiuixIcons.Album, label = "问问"
+                                            icon = MiuixIcons.Report, label = "报表"
+                                        )
+                                        FloatingNavigationBarItem(
+                                            selected = selectedTab == 3,
+                                            onClick = { switchTo(3) },
+                                            icon = MiuixIcons.Answer, label = "问问"
                                         )
                                     }
                                 }
@@ -277,6 +312,9 @@ fun MainScreen(
                     // 多选状态下，安卓返回键先退出多选，而不是直接退出 App
                     BackHandler(enabled = ledgerMultiSelect) {
                         ledgerMultiSelect = false; ledgerSelected.clear()
+                    }
+                    BackHandler(enabled = accountMultiSelect) {
+                        accountMultiSelect = false; accountSelected.clear()
                     }
                     HorizontalPager(state = pagerState) { page ->
                         when (page) {
@@ -297,15 +335,32 @@ fun MainScreen(
                                 pendingEditTxnId = pendingEditTxnId,
                                 onConsumePendingEdit = { pendingEditTxnId = null }
                             )
-                            1 -> ReportPage(
+                            1 -> AccountsPage(
+                                viewModel = viewModel,
+                                bottomPadding = homeBottomPadding,
+                                multiSelect = accountMultiSelect,
+                                selectedIds = accountSelected,
+                                onEnterMultiSelect = { id ->
+                                    accountMultiSelect = true
+                                    accountSelected.add(id)
+                                },
+                                onExitMultiSelect = {
+                                    accountMultiSelect = false
+                                    accountSelected.clear()
+                                },
+                                onEdit = { accountEditing = it; showAccountDialog = true },
+                            )
+                            2 -> ReportPage(
                                 viewModel = viewModel,
                                 bottomPadding = homeBottomPadding,
                                 onSettingsClick = { backStack.add(ScreenSettings) }
                             )
-                            2 -> AskPage(
+                            3 -> AskPage(
                                 transactions = transactions,
                                 onSettingsClick = { backStack.add(ScreenSettings) },
-                                onInsert = { viewModel.insertNow(it) }
+                                onInsert = { viewModel.insertNow(it) },
+                                onUpdate = { viewModel.updateNow(it) },
+                                onDelete = { viewModel.deleteNow(it) },
                             )
                         }
                     }
@@ -313,7 +368,22 @@ fun MainScreen(
                     AddTransactionDialog(
                         show = showAddTransaction,
                         onDismiss = { showAddTransaction = false },
-                        onAdd = { viewModel.addTransaction(it); showAddTransaction = false }
+                        onAdd = {
+                            viewModel.addTransaction(it)
+                            // 记住这次选的账户，下次新建默认用它
+                            it.accountId?.let { id ->
+                                prefs.edit().putString(LAST_ACCOUNT_KEY, id).apply()
+                            }
+                            showAddTransaction = false
+                        },
+                        accounts = accounts,
+                        defaultAccountId = prefs.getString(LAST_ACCOUNT_KEY, null),
+                    )
+                    AccountEditDialog(
+                        show = showAccountDialog,
+                        editing = accountEditing,
+                        onDismiss = { showAccountDialog = false },
+                        onSave = { acc -> scope.launch { viewModel.saveAccount(acc) } },
                     )
                     }
                 }
@@ -357,31 +427,6 @@ private data class ActionSpec(
     val onClick: () -> Unit,
     val enabled: Boolean = true
 )
-
-@Composable
-private fun ActionItem(spec: ActionSpec, onSurface: Color, modifier: Modifier = Modifier) {
-    val color = if (spec.enabled) onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant
-    val clickable = if (spec.enabled) Modifier.clickable(onClick = spec.onClick) else Modifier
-    Column(
-        modifier = modifier.then(clickable).padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = spec.icon,
-            contentDescription = spec.label,
-            tint = color,
-            modifier = Modifier.size(26.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = spec.label,
-            color = color,
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
 
 /** 悬浮底栏高度：药丸与右侧圆形「+」按钮共用，保证两者完全等高。 */
 private val FloatBarHeight = 52.dp
@@ -470,10 +515,8 @@ private fun AddCircleButton(onClick: () -> Unit) {
 private fun ActionBar(
     homeBackdrop: Backdrop,
     blurActive: Boolean,
-    position: FloatingBarPosition,
     items: List<ActionSpec>,
 ) {
-    val onSurface = MiuixTheme.colorScheme.onSurface
     val floatingBarColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
     val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
     val isDark = isSystemInDarkTheme()
@@ -498,7 +541,20 @@ private fun ActionBar(
         },
         color = floatingBarColor,
     ) {
-        items.forEach { ActionItem(it, onSurface, Modifier) }
+        // 直接用 Miuix 的 item：它自带按压反馈、禁用态配色与图标/文字排版，
+        // 之前那套手绘的 Column+Icon+Text 属于"另写一套"，观感和导航栏不一致。
+        items.forEach { spec ->
+            FloatingNavigationBarItem(
+                // 这里借用 selected 表达"是否可用"：FloatingNavigationBarItem 对未选中项
+                // 会乘 0.4 的透明（UnselectedAlpha），传死 false 会让"删除"这种可用操作也变灰。
+                // 可用 → 正常前景色；不可用 → 40% 透明，正好是"灰掉"的观感。
+                selected = spec.enabled,
+                onClick = spec.onClick,
+                icon = spec.icon,
+                label = spec.label,
+                enabled = spec.enabled,
+            )
+        }
     }
 }
 

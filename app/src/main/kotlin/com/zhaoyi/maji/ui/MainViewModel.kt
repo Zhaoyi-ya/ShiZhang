@@ -1,14 +1,13 @@
 package com.zhaoyi.maji.ui
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.zhaoyi.maji.data.Account
 import com.zhaoyi.maji.data.AppDatabase
 import com.zhaoyi.maji.data.Transaction
-import com.zhaoyi.maji.widget.MiniWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -20,13 +19,43 @@ import java.nio.charset.StandardCharsets
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val tDao = AppDatabase.getInstance(application).transactionDao()
+    private val aDao = AppDatabase.getInstance(application).accountDao()
 
     // ---- 记账 ----
     val transactions: StateFlow<List<Transaction>> = tDao.getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** 可选账户（归档的不出现）。记账面板与后续统计维度都用它。 */
+    val accounts: StateFlow<List<Account>> = aDao.getAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 含已归档账户，仅用于把流水的归属认全（账户页的"无账户"汇总要用）。 */
+    val allAccounts: StateFlow<List<Account>> = aDao.getAllIncludingArchived()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    suspend fun saveAccount(account: Account) {
+        withContext(Dispatchers.IO) { aDao.upsert(account) }
+    }
+
+    /**
+     * 删除账户：有流水就归档（历史与统计仍保留），没流水才真删。
+     * 直接删会让已有流水的 accountId 指向不存在的账户，统计时变成"未知账户"。
+     */
+    suspend fun removeAccount(account: Account) = removeAccounts(listOf(account))
+
+    /** 批量删除：有流水的一律归档，没流水的才真删（避免流水指向不存在的账户）。 */
+    suspend fun removeAccounts(list: List<Account>) {
+        if (list.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            list.forEach { a ->
+                if (aDao.countTransactions(a.id) > 0) aDao.upsert(a.copy(archived = true))
+                else aDao.deleteById(a.id)
+            }
+        }
+    }
+
     fun addTransaction(t: Transaction) {
-        viewModelScope.launch(Dispatchers.IO) { tDao.insert(t); refreshWidget() }
+        viewModelScope.launch(Dispatchers.IO) { tDao.insert(t) }
     }
 
     /**
@@ -36,25 +65,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun insertNow(t: Transaction) {
         withContext(Dispatchers.IO) {
             tDao.insert(t)
-            refreshWidget()
         }
     }
 
-    fun deleteTransaction(t: Transaction) {
-        viewModelScope.launch(Dispatchers.IO) { tDao.delete(t); refreshWidget() }
+    /** 等待真正落库完成的修改。供「问问」的 update_txn 工具使用，理由同 [insertNow]。 */
+    suspend fun updateNow(t: Transaction) {
+        withContext(Dispatchers.IO) {
+            tDao.update(t)
+        }
+    }
+
+    /** 等待真正落库完成的删除。供「问问」的 delete_txn 工具使用，理由同 [insertNow]。 */
+    suspend fun deleteNow(id: String) {
+        withContext(Dispatchers.IO) {
+            tDao.deleteByIds(listOf(id))
+        }
     }
 
     fun updateTransaction(t: Transaction) {
-        viewModelScope.launch(Dispatchers.IO) { tDao.update(t); refreshWidget() }
+        viewModelScope.launch(Dispatchers.IO) { tDao.update(t) }
     }
 
-    /** 记账变更后通知桌面小组件刷新（跨进程显式广播落到 :widgetProvider 进程） */
-    private fun refreshWidget() {
-        val app = getApplication<Application>()
-        app.sendBroadcast(
-            Intent(app, MiniWidgetProvider::class.java).setAction(MiniWidgetProvider.ACTION_REFRESH)
-        )
-    }
 
     // ---- 多选删除 ----
     //
@@ -64,7 +95,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteTransactions(ids: List<String>) {
         if (ids.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) { tDao.deleteByIds(ids); refreshWidget() }
+        viewModelScope.launch(Dispatchers.IO) { tDao.deleteByIds(ids) }
     }
 
     // ---- 账单导入（支付宝 / 微信） ----

@@ -1,9 +1,7 @@
 package com.zhaoyi.maji
 
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.app.ActivityManager
 import android.os.Build
 import android.os.Bundle
@@ -12,7 +10,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,10 +28,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** 点击「记一笔」通知后，进入软件并打开对应账单的编辑面板 */
         const val EXTRA_EDIT_TXN_ID = "com.zhaoyi.maji.extra.EDIT_TXN_ID"
-        /** 桌面小组件「查看账单」→ 进入软件并切换到报表页 */
-        const val EXTRA_OPEN_REPORT = "com.zhaoyi.maji.extra.OPEN_REPORT"
-        /** 桌面小组件「+」→ 进入软件并直接弹出「记一笔」新建面板 */
-        const val EXTRA_NEW_TXN = "com.zhaoyi.maji.extra.NEW_TXN"
         /** 设置项：是否在多任务最近列表隐藏本应用 */
         const val HIDE_FROM_RECENTS = "hide_from_recents"
 
@@ -45,23 +38,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val dataChangedReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            // Room Flow 自动刷新，这里仅作标记
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        registerReceiver(dataChangedReceiver,
-            IntentFilter("com.zhaoyi.maji.DATA_CHANGED"),
-            Context.RECEIVER_NOT_EXPORTED)
 
         // 冷启动来自通知点击：先转发意图，缓冲区会保留到 MainScreen 收集器就绪
         handleLaunchIntent(intent)
 
-        val app = application as MaJiApp
         val prefs = Prefs.get(this, Prefs.Category.GENERAL)
         val savedMode = prefs.getString("theme_mode", "system") ?: "system"
         val themeMode = mutableIntStateOf(0)
@@ -117,28 +99,18 @@ class MainActivity : ComponentActivity() {
             KeepAliveService.start(this)
 
             MiuixTheme(controller = controller) {
-                CompositionLocalProvider(LocalAppScope provides app.appScope) {
-                    MainScreen(
-                        initialTab = launchTab(intent),
-                        onThemeChange = { newMode ->
-                            themeMode.value = when (newMode) { "light" -> 1; "dark" -> 2; else -> 0 }
-                            prefs.edit().putString("theme_mode", newMode).apply()
-                        },
-                        onAccentColorChange = { accent ->
-                            accentIdx.value = when (accent) { "blue" -> 0; "red" -> 1; "yellow" -> 2; "green" -> 3; "teal" -> 4; else -> 0 }
-                            prefs.edit().putString("accent_color", accent).apply()
-                        }
-                    )
-                }
+                MainScreen(
+                    onThemeChange = { newMode ->
+                        themeMode.value = when (newMode) { "light" -> 1; "dark" -> 2; else -> 0 }
+                        prefs.edit().putString("theme_mode", newMode).apply()
+                    },
+                    onAccentColorChange = { accent ->
+                        accentIdx.value = when (accent) { "blue" -> 0; "red" -> 1; "yellow" -> 2; "green" -> 3; "teal" -> 4; else -> 0 }
+                        prefs.edit().putString("accent_color", accent).apply()
+                    }
+                )
             }
         }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        // 注销 DATA_CHANGED 广播接收器，否则匿名内部类 receiver 会强持有 Activity
-        // 及其整棵 Compose 树，Activity 销毁重建时造成泄漏。
-        runCatching { unregisterReceiver(dataChangedReceiver) }
     }
 
     override fun onResume() {
@@ -154,29 +126,12 @@ class MainActivity : ComponentActivity() {
         handleLaunchIntent(intent)
     }
 
-    /**
-     * 根据冷启动意图推算首页应停在哪个 tab（0=记账 1=报表）。
-     * 仅用于首帧初始化（pager 初始页 + selectedTab），让底部高亮从第一帧就正确；
-     * 运行时（App 已在前台）的深链由 [AppLaunchRequests] 流驱动滚动，不依赖此值。
-     */
-    private fun launchTab(intent: Intent?): Int = when {
-        intent?.getStringExtra(EXTRA_EDIT_TXN_ID) != null -> 0
-        intent?.getBooleanExtra(EXTRA_OPEN_REPORT, false) == true -> 1
-        else -> 0
-    }
-
     /** 把通知点击携带的动作转发出去，交给 MainScreen 处理。 */
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
         val editTxnId = intent.getStringExtra(EXTRA_EDIT_TXN_ID)
         if (editTxnId != null) {
             AppLaunchRequests.send(AppLaunchRequests.OpenEditTxn(editTxnId))
-        }
-        if (intent.getBooleanExtra(EXTRA_OPEN_REPORT, false)) {
-            AppLaunchRequests.send(AppLaunchRequests.OpenReport)
-        }
-        if (intent.getBooleanExtra(EXTRA_NEW_TXN, false)) {
-            AppLaunchRequests.send(AppLaunchRequests.OpenNewTxn)
         }
     }
 }

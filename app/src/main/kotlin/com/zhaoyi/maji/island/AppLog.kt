@@ -1,18 +1,14 @@
 package com.zhaoyi.maji.island
 
-import android.content.Context
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 内存日志，最多保留 200 条，也写入文件到 cache/logs/。
+ * 轻量日志门面：统一加时间戳与 tag 后转发到 logcat。
+ * （原先还有一份 200 条的内存环形缓冲与落盘能力，两者都无读取方，已移除。）
  */
 object AppLog {
-    private const val MAX_LINES = 200
-    private val lines = CopyOnWriteArrayList<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
 
     fun i(tag: String, msg: String) = append("[$tag] $msg")
@@ -22,22 +18,6 @@ object AppLog {
     }
 
     private fun append(s: String) {
-        val ts = fmt.format(Date())
-        val line = "$ts $s"
-        android.util.Log.i("AppLog", line)
-        lines.add(line)
-        if (lines.size > MAX_LINES) lines.removeAt(0)
-    }
-
-    fun all(): List<String> = lines.toList()
-
-    /** 追加写入文件 */
-    fun dumpToFile(context: Context) {
-        try {
-            val dir = File(context.cacheDir, "logs")
-            dir.mkdirs()
-            val f = File(dir, "maji_${SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())}.log")
-            f.appendText(all().joinToString("\n") + "\n")
-        } catch (_: Exception) {}
+        android.util.Log.i("AppLog", "${fmt.format(Date())} $s")
     }
 }

@@ -1,7 +1,6 @@
 package com.zhaoyi.maji.data
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
@@ -15,17 +14,15 @@ interface TransactionDao {
     @Update
     suspend fun update(t: Transaction)
 
-    @Delete
-    suspend fun delete(t: Transaction)
-
     @Query("SELECT * FROM transactions ORDER BY date DESC, createdAt DESC")
     fun getAll(): Flow<List<Transaction>>
 
-    @Query("SELECT * FROM transactions WHERE id = :id")
-    suspend fun getById(id: String): Transaction?
-
     @Query("SELECT * FROM transactions")
     suspend fun getAllList(): List<Transaction>
+
+    /** 取某个时间点之后的账单，用于通知去重（同金额同方向在时间窗内只记一次）。 */
+    @Query("SELECT * FROM transactions WHERE date >= :since")
+    suspend fun getSince(since: Long): List<Transaction>
 
     @Query("DELETE FROM transactions WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)

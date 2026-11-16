@@ -68,6 +68,8 @@ fun LedgerPage(
     blurStyle: String = "progressive"
 ) {
     val transactions by viewModel.transactions.collectAsState()
+    val accounts by viewModel.accounts.collectAsState()
+    val accountNames = remember(accounts) { accounts.associate { it.id to it.name } }
     var editingTx by remember { mutableStateOf<Transaction?>(null) }
     var showEditTx by remember { mutableStateOf(false) }
 
@@ -167,6 +169,7 @@ fun LedgerPage(
                                 dayIncome = list.filter { it.type == TransactionType.INCOME }.sumOf { it.amount },
                                 dayExpense = list.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount },
                                 list = list,
+                                accountNames = accountNames,
                                 multiSelect = multiSelect,
                                 selectedIds = selectedIds,
                                 onEnterMultiSelect = onEnterMultiSelect,
@@ -188,7 +191,8 @@ fun LedgerPage(
             if (editingTx != null) viewModel.updateTransaction(updated)
             else viewModel.addTransaction(updated)
             showEditTx = false
-        }
+        },
+        accounts = accounts,
     )
 }
 
@@ -234,6 +238,7 @@ private fun DayCard(
     dayIncome: Double,
     dayExpense: Double,
     list: List<Transaction>,
+    accountNames: Map<String, String>,
     multiSelect: Boolean,
     selectedIds: androidx.compose.runtime.snapshots.SnapshotStateList<String>,
     onEnterMultiSelect: (String) -> Unit,
@@ -279,6 +284,7 @@ private fun DayCard(
                     }
                 },
                 onLongPress = { if (!multiSelect) onEnterMultiSelect(t.id) },
+                accountName = t.accountId?.let { accountNames[it] },
                 selected = t.id in selectedIds,
                 showCheckbox = multiSelect,
                 onToggleSelect = {
@@ -294,6 +300,7 @@ private fun DayCard(
 @Composable
 private fun TransactionRow(
     t: Transaction,
+    accountName: String?,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
     selected: Boolean,
@@ -328,8 +335,14 @@ private fun TransactionRow(
         Column(Modifier.weight(1f)) {
             Text(t.category, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onBackground)
             Spacer(Modifier.height(2.dp))
-            val sub = if (t.note.isNullOrBlank()) t.category else t.note
-            Text("${timeFmt.format(Date(t.date))} | $sub", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            // 副标题：时间 · 账户 · 备注。账户一律显示（没指定就写"无账户"），
+            // 这样"哪些流水还没归属"在列表里一眼可见，不用特地去账户页对账。
+            val sub = buildList {
+                add(timeFmt.format(Date(t.date)))
+                add(accountName ?: "无账户")
+                t.note?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }.joinToString(" · ")
+            Text(sub, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
         val sign = if (isIncome) "+" else "-"
         val color = if (isIncome) Color(0xFF43A047) else Color(0xFFE53935)
@@ -340,6 +353,3 @@ private fun TransactionRow(
         }
     }
 }
-
-
-fun DefaultDp(): androidx.compose.ui.unit.Dp = 72.dp

@@ -42,8 +42,4 @@ object IslandController {
     fun notifyEmptyResult(context: Context) {
         IslandNotifier.notifyEmptyResult(context)
     }
-
-    fun ensureChannel(context: Context) {
-        IslandNotifier.ensureChannel(context)
-    }
 }

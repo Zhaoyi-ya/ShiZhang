@@ -15,10 +15,6 @@ object AppLaunchRequests {
     sealed interface Request
     /** 点击「记一笔」通知后，打开 App 对应的编辑账单面板（id 为 Transaction.id） */
     data class OpenEditTxn(val txnId: String) : Request
-    /** 桌面小组件「查看账单」→ 打开 App 并切到报表页（tab 1） */
-    data object OpenReport : Request
-    /** 桌面小组件「+」→ 打开 App 并直接弹出「记一笔」新建面板 */
-    data object OpenNewTxn : Request
 
     // replay=1：每个新订阅者（如深链冷启动时 MainScreen 在 setContent 之后才挂上收集器）
     // 都能拿到最近一次事件，避免「先发后订阅」导致事件丢失、点了通知只开 App 不弹面板。

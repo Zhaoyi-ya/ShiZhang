@@ -17,6 +17,16 @@ import java.util.Locale
  *
  * 工具返回值统一是紧凑 JSON 字符串，直接回填到模型的 tool 消息里。
  */
+/**
+ * 账本写操作通道。做成回调集合而不是持有 DAO，是为了让 [LedgerTools] 保持纯函数、便于单测；
+ * 为 null 或某个字段为 null 时，对应工具会直接报「只读模式」。
+ */
+class LedgerActions(
+    val insert: (suspend (Transaction) -> Unit)? = null,
+    val update: (suspend (Transaction) -> Unit)? = null,
+    val delete: (suspend (String) -> Unit)? = null,
+)
+
 object LedgerTools {
 
     /** 明细查询的硬上限，防止模型一次要求过多数据把上下文撑爆。 */
@@ -138,6 +148,61 @@ object LedgerTools {
                 }
             )
         )
+
+        put(
+            tool(
+                name = "update_txn",
+                description = "修改一笔已存在的账单。必须先用 list_txns 拿到该笔的 id；只能改用户明确要求改的字段，没提到的字段不要传。",
+                params = JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("id", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "账单 id，来自 list_txns 返回的 id 字段，不要自己编造")
+                        })
+                        put("amount", JSONObject().apply {
+                            put("type", "number")
+                            put("description", "新金额，正数；不改就不传")
+                        })
+                        put("type", JSONObject().apply {
+                            put("type", "string")
+                            put("enum", JSONArray().put("expense").put("income"))
+                            put("description", "新的收支方向；不改就不传")
+                        })
+                        put("category", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "新分类。支出用 $EXPENSE_CATEGORIES_TEXT，收入用 $INCOME_CATEGORIES_TEXT；不改就不传")
+                        })
+                        put("note", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "新备注；不改就不传")
+                        })
+                        put("date", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "新日期 YYYY-MM-DD；不改就不传")
+                        })
+                    })
+                    put("required", JSONArray().put("id"))
+                }
+            )
+        )
+
+        put(
+            tool(
+                name = "delete_txn",
+                description = "删除一笔账单。必须先用 list_txns 拿到 id，且用户明确要求删除时才调用。",
+                params = JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("id", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "要删除的账单 id，来自 list_txns 返回的 id 字段")
+                        })
+                    })
+                    put("required", JSONArray().put("id"))
+                }
+            )
+        )
     }
 
     /**
@@ -185,19 +250,21 @@ object LedgerTools {
     /**
      * 统一执行入口：按工具名分派。返回给模型的 JSON 字符串。
      *
-     * @param insert 写入通道。为 null 时 add_txn 会直接报错（只读模式）。
+     * @param actions 写操作通道。为 null 时三个写工具都会返回「只读模式」错误。
      *   做成回调而不是持有 DAO，是为了让 [LedgerTools] 保持纯函数、便于单测。
      */
     suspend fun execute(
         all: List<Transaction>,
         name: String,
         args: JSONObject,
-        insert: (suspend (Transaction) -> Unit)? = null,
+        actions: LedgerActions? = null,
     ): String = when (name) {
         "sum_flow" -> sumFlow(all, args)
         "breakdown" -> breakdown(all, args)
         "list_txns" -> listTxns(all, args)
-        "add_txn" -> addTxn(args, insert)
+        "add_txn" -> addTxn(args, actions?.insert)
+        "update_txn" -> updateTxn(all, args, actions?.update)
+        "delete_txn" -> deleteTxn(all, args, actions?.delete)
         else -> errorJson("未知工具：$name")
     }
 
@@ -246,6 +313,107 @@ object LedgerTools {
             }.toString()
         } catch (e: Exception) {
             errorJson("写入失败：${e.message ?: "未知错误"}")
+        }
+    }
+
+    /**
+     * 修改一笔账单。只改 args 里显式给出的字段，其余保持原值。
+     *
+     * 两道硬约束：
+     * 1. 必须按 id 定位（id 由 list_txns 提供），找不到就报错让模型重新 list，绝不"猜一笔"。
+     * 2. 改完的类型 / 分类组合必须合法：只改 type 不改 category 时，旧分类可能不在新方向的清单里，
+     *    这时要求模型显式给出新分类，而不是硬塞「其他」。
+     */
+    private suspend fun updateTxn(
+        all: List<Transaction>,
+        args: JSONObject,
+        update: (suspend (Transaction) -> Unit)?,
+    ): String {
+        if (update == null) return errorJson("当前为只读模式，无法修改账单")
+        val id = args.optString("id", "").trim()
+        if (id.isBlank()) return errorJson("缺少 id：请先调用 list_txns 获取要修改账单的 id")
+        val existing = all.firstOrNull { it.id == id }
+            ?: return errorJson("没有找到 id=$id 的账单，请重新调用 list_txns 确认 id")
+
+        val newType = when (val raw = args.optString("type", "").trim()) {
+            "" -> existing.type
+            "expense" -> TransactionType.EXPENSE
+            "income" -> TransactionType.INCOME
+            else -> return errorJson("type 只能是 expense 或 income，收到：$raw")
+        }
+        val newAmount = if (args.has("amount")) args.optDouble("amount", 0.0) else existing.amount
+        if (newAmount <= 0.0) return errorJson("金额必须大于 0")
+
+        val categoryArg = args.optString("category", "").trim()
+        val allowed = categoriesFor(newType)
+        val newCategory = when {
+            categoryArg.isNotBlank() && categoryArg in allowed -> categoryArg
+            categoryArg.isNotBlank() -> return errorJson("category 不在允许范围内，只能从这些里原样选一个：${allowed.joinToString("、")}")
+            existing.category in allowed -> existing.category
+            // 只改了收支方向，旧分类不属于新方向 → 必须让模型补一个，别替它猜
+            else -> return errorJson(
+                "改了收入/支出方向后，原分类「${existing.category}」不适用于新方向，请补充 category：${allowed.joinToString("、")}"
+            )
+        }
+
+        val newNote = when {
+            !args.has("note") -> existing.note
+            else -> args.optString("note", "").trim().takeIf { it.isNotBlank() }
+        }
+        val newDate = if (args.has("date")) {
+            val raw = args.optString("date", "").trim()
+            if (raw.isBlank()) existing.date
+            else parseDay(raw) ?: return errorJson("日期无法识别（需 YYYY-MM-DD）：$raw")
+        } else existing.date
+
+        val updated = existing.copy(
+            amount = round2(newAmount),
+            type = newType,
+            category = newCategory,
+            note = newNote,
+            date = newDate,
+        )
+        return try {
+            update(updated)
+            JSONObject().apply {
+                put("ok", true)
+                put("id", updated.id)
+                put("amount", updated.amount)
+                put("type", if (updated.type == TransactionType.INCOME) "income" else "expense")
+                put("category", updated.category)
+                put("note", updated.note ?: "")
+                put("date", dayKey(updated.date))
+            }.toString()
+        } catch (e: Exception) {
+            errorJson("修改失败：${e.message ?: "未知错误"}")
+        }
+    }
+
+    /** 按 id 删除一笔账单。删之前把这笔的摘要回给模型，方便它复述"删掉了哪一笔"。 */
+    private suspend fun deleteTxn(
+        all: List<Transaction>,
+        args: JSONObject,
+        delete: (suspend (String) -> Unit)?,
+    ): String {
+        if (delete == null) return errorJson("当前为只读模式，无法删除账单")
+        val id = args.optString("id", "").trim()
+        if (id.isBlank()) return errorJson("缺少 id：请先调用 list_txns 获取要删除账单的 id")
+        val existing = all.firstOrNull { it.id == id }
+            ?: return errorJson("没有找到 id=$id 的账单，请重新调用 list_txns 确认 id")
+        return try {
+            delete(id)
+            JSONObject().apply {
+                put("ok", true)
+                put("deleted", true)
+                put("id", id)
+                put("amount", round2(existing.amount))
+                put("type", if (existing.type == TransactionType.INCOME) "income" else "expense")
+                put("category", existing.category)
+                put("note", existing.note ?: "")
+                put("date", dayKey(existing.date))
+            }.toString()
+        } catch (e: Exception) {
+            errorJson("删除失败：${e.message ?: "未知错误"}")
         }
     }
 
@@ -322,6 +490,8 @@ object LedgerTools {
             put("items", JSONArray().apply {
                 list.forEach { t ->
                     put(JSONObject().apply {
+                        // id 是改 / 删的唯一凭据：模型必须先 list 拿到 id，再调 update_txn / delete_txn
+                        put("id", t.id)
                         put("date", dayKey(t.date))
                         put("amount", round2(t.amount))
                         put("type", if (t.type == TransactionType.INCOME) "income" else "expense")

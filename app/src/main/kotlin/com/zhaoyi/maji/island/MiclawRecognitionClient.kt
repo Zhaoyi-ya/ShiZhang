@@ -7,6 +7,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 流式一轮的结果：已回调出去的正文（可能为空）+ 重建好的 tool_calls（无工具调用时为 null）。
+ */
+data class StreamOutcome(val content: String, val toolCalls: JSONArray?)
 
 /**
  * 小米 MiMo 模型识别客户端。通过 MiclawSession 的 serviceToken 鉴权。
@@ -107,6 +114,181 @@ class MiclawRecognitionClient(private val context: Context) {
         }
         if (resp.first !in 200..299) error("MiMo 请求失败：HTTP ${resp.first} ${resp.second.take(300)}")
         return resp.second
+    }
+
+    /**
+     * 流式对话入口：与 [chatRaw] 共用同一套鉴权产物（session 加载、IPv4 预热、暖连接、401 换票），
+     * 区别只是响应边到边通过 [onDelta] 回调，最后仍返回完整文本。
+     *
+     * 注意：增量回调发生在调用线程（协程的 IO 线程），不是主线程；UI 侧需自行切线程或走 StateFlow。
+     */
+    suspend fun chatRawStream(payload: JSONObject, onDelta: (String) -> Unit): StreamOutcome {
+        var session = MiclawSessionStore.load(context)
+            ?: error("请先登录小米 MiMo 账号（设置页→MiMo登录）")
+        RustBridge.awaitMiclawV4()
+        if (!RustBridge.isWarm()) {
+            withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
+        }
+        return try {
+            streamOnce(session, payload, onDelta)
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            // 401 说明票过期：换票后整段重放一次。流式失败时还没有增量吐出，重放不会重复
+            if (msg.contains("HTTP 401") && session.canRefresh) {
+                AppLog.i("Mimo", "流式 401，尝试 Passport 换票")
+                session = MiclawPassportClient.refresh(session)
+                MiclawSessionStore.save(context, session)
+                if (!RustBridge.isWarm()) {
+                    withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
+                }
+                streamOnce(session, payload, onDelta)
+            } else throw e
+        }
+    }
+
+    private suspend fun streamOnce(
+        session: MiclawSession,
+        payload: JSONObject,
+        onDelta: (String) -> Unit,
+    ): StreamOutcome = withContext(Dispatchers.IO) {
+        // 为什么流式在 Kotlin 而不是 Rust：libmaji_core.so 是预编译产物，没有 cargo/NDK 就重编不了，
+        // 在 Rust 里新加 JNI 方法只会让它悬空。查账是前台交互（radio 已热、DNS 已在系统缓存里），
+        // 用 HttpURLConnection 读 SSE 足够稳；截图/通知识别那条链路仍然走 Rust 的钉 IP 方案。
+        payload.put("stream", true)
+        val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "text/event-stream")
+            setRequestProperty("User-Agent", "node")
+            setRequestProperty("Cookie", cookieOf(session))
+        }
+        try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val err = (if (code >= 400) conn.errorStream else conn.inputStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                // 上层按 "HTTP 401" 判断是否需要换票，格式必须保持一致
+                error("HTTP $code: ${err.take(300)}")
+            }
+
+            val acc = StringBuilder()
+            val raw = StringBuilder()
+            var deltas = 0
+            // index -> {"id","name","args"}：SSE 里 tool_calls 是按 index 分片下发的，要自己拼回来
+            val callSlots = LinkedHashMap<Int, JSONObject>()
+            // 前若干字符先压住不外发：MiMo 可能把工具调用当正文吐成 Qwen 风格的
+            // `<tool_call><function=…><parameter=…>`，直接推给 UI 就会看到一堆 XML。
+            val gate = StringBuilder()
+            var passthrough = false
+            conn.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    raw.append(line).append('\n')
+                    val json = parseSseLine(line) ?: continue
+                    deltas++
+                    val delta = json.optJSONArray("choices")?.optJSONObject(0)
+                        ?.optJSONObject("delta") ?: continue
+                    val content = delta.optString("content").takeIf { it.isNotEmpty() && it != "null" }
+                    if (content != null) {
+                        acc.append(content)
+                        if (passthrough) {
+                            onDelta(content)
+                        } else {
+                            gate.append(content)
+                            val sofar = gate.toString()
+                            val looksXml = sofar.contains("<tool_call") || sofar.contains("<function=")
+                            if (!looksXml && (sofar.length >= 12 || sofar.contains('\n'))) {
+                                // 普通回答，放行已缓存的前缀，之后逐字直出
+                                passthrough = true
+                                onDelta(sofar)
+                            }
+                        }
+                    }
+                    val tcArr = delta.optJSONArray("tool_calls")
+                    if (tcArr != null) {
+                        for (i in 0 until tcArr.length()) {
+                            val tc = tcArr.optJSONObject(i) ?: continue
+                            val idx = tc.optInt("index", i)
+                            val slot = callSlots.getOrPut(idx) {
+                                JSONObject().put("id", "").put("name", "").put("args", "")
+                            }
+                            tc.optString("id").takeIf { it.isNotBlank() }?.let { slot.put("id", it) }
+                            val fn = tc.optJSONObject("function") ?: continue
+                            fn.optString("name").takeIf { it.isNotBlank() }?.let { name ->
+                                // name 一般一次给全；若被拆片则追加
+                                val old = slot.optString("name")
+                                slot.put("name", if (old.isEmpty()) name else old + name)
+                            }
+                            fn.optString("arguments").takeIf { it != "null" }
+                                ?.let { slot.put("args", slot.optString("args") + it) }
+                        }
+                    }
+                }
+            }
+            // 全程被压住且不像 XML（短回答）：补发一次，否则 UI 会空白
+            if (!passthrough && acc.isNotEmpty() &&
+                !acc.contains("<tool_call") && !acc.contains("<function=")
+            ) {
+                onDelta(acc.toString())
+                passthrough = true
+            }
+            if (!passthrough && acc.isNotEmpty()) {
+                AppLog.i("Mimo", "本轮内容被判定为 XML 工具调用，未外发 UI")
+            }
+
+            if (deltas == 0) {
+                // 服务端忽略了 stream（整段 JSON 回来）：兜底解析一次，功能不缺只是没有逐字效果
+                val msg = runCatching { JSONObject(raw.toString()) }.getOrNull()
+                    ?.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                val content = msg?.optString("content").orEmpty()
+                if (content.isBlank() && msg?.optJSONArray("tool_calls") == null) {
+                    error("流式响应为空（既无增量也非 JSON）")
+                }
+                if (content.isNotBlank()) onDelta(content)
+                return@withContext StreamOutcome(content, msg?.optJSONArray("tool_calls"))
+            }
+            AppLog.i("Mimo", "流式完成：$deltas 个增量，正文 ${acc.length} 字，工具 ${callSlots.size} 个")
+            StreamOutcome(acc.toString(), buildToolCalls(callSlots))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 把分片累加出来的槽位还原成标准 tool_calls 数组。 */
+    private fun buildToolCalls(slots: Map<Int, JSONObject>): JSONArray? {
+        if (slots.isEmpty()) return null
+        return JSONArray().apply {
+            slots.toSortedMap().values.forEach { slot ->
+                put(JSONObject().apply {
+                    put("id", slot.optString("id").ifBlank { "call_${length()}" })
+                    put("type", "function")
+                    put("function", JSONObject().apply {
+                        put("name", slot.optString("name"))
+                        put("arguments", slot.optString("args").ifBlank { "{}" })
+                    })
+                })
+            }
+        }
+    }
+
+    /** 与 Rust 侧 build_cookie 保持同一顺序：serviceToken; userId; cUserId（空则不拼）。 */
+    private fun cookieOf(s: MiclawSession): String = buildList {
+        add("serviceToken=${s.serviceToken}")
+        if (s.userId.isNotBlank()) add("userId=${s.userId}")
+        if (s.cUserId.isNotBlank()) add("cUserId=${s.cUserId}")
+    }.joinToString("; ")
+
+    /** 解析一行 SSE：`data: {...}` → 该条 JSON；[DONE] / 空行 / 非 data 行返回 null。 */
+    private fun parseSseLine(line: String): JSONObject? {
+        val t = line.trim()
+        if (!t.startsWith("data:")) return null
+        val body = t.removePrefix("data:").trim()
+        if (body.isEmpty() || body == "[DONE]") return null
+        return runCatching { JSONObject(body) }.getOrNull()
     }
 
     /**
@@ -211,19 +393,5 @@ class MiclawRecognitionClient(private val context: Context) {
         }
         Log.d("maji_dbg", "post OK cost=${System.currentTimeMillis()-t0}ms")
         return 200 to json
-    }
-
-    suspend fun testConnection(): String {
-        val session = MiclawSessionStore.load(context) ?: error("请先登录小米 MiMo")
-        val payload = JSONObject().apply {
-            put("model", MODEL)
-            put("stream", false)
-            put("temperature", 0)
-            put("max_tokens", 32)
-            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "只返回{\"ok\":true}")))
-        }
-        val (code, _) = post(session, payload)
-        if (code !in 200..299) error("Miclaw 通讯失败：HTTP $code")
-        return "MiMo 通讯正常"
     }
 }

@@ -3,9 +3,9 @@ package com.zhaoyi.maji.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,31 +22,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zhaoyi.maji.data.LedgerActions
 import com.zhaoyi.maji.data.Transaction
-import com.zhaoyi.maji.island.AskClient
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -62,47 +63,44 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 版式参考超级小爱：
  *  - 顶部只有一行居中小标题，不放折叠大标题，避免抢视线；
  *  - 空状态居中一句问候，把「能问什么」变成引导而不是表单标签；
- *  - 快捷词贴在输入框上方，随时能点；
  *  - 底部一颗胶囊输入框 + 圆形发送键，键盘弹起时整体上移。
  *
- * 数据链路不变：本地 [com.zhaoyi.maji.data.LedgerTools] 提供只读聚合，模型自己决定查哪一段。
+ * 会话状态在 [AskViewModel] 里（切 tab 不丢），支持多轮追问：
+ * 历史只回放「问句 + 最终答复」，工具调用细节每轮重新发生。
+ * 数据链路不变：[com.zhaoyi.maji.data.LedgerTools] 在本地做聚合与写入，模型只决定查什么、怎么说。
  */
 @Composable
 fun AskPage(
     transactions: List<Transaction>,
     onSettingsClick: () -> Unit = {},
     onInsert: (suspend (Transaction) -> Unit)? = null,
+    onUpdate: (suspend (Transaction) -> Unit)? = null,
+    onDelete: (suspend (String) -> Unit)? = null,
+    askViewModel: AskViewModel = viewModel(),
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
+    val turns by askViewModel.turns.collectAsState()
+    val loading by askViewModel.loading.collectAsState()
     var question by remember { mutableStateOf("") }
-    var asked by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
 
-    fun ask(text: String) {
-        val q = text.trim()
-        if (q.isBlank() || loading) return
-        asked = q
-        question = ""
-        loading = true
-        error = null
-        answer = ""
-        scope.launch {
-            try {
-                answer = AskClient.ask(context, q, transactions, onInsert).answer
-            } catch (e: Exception) {
-                error = friendlyError(e.message)
-            } finally {
-                loading = false
-            }
+    // 三个写操作有任意一个才构造通道；都没有时 LedgerTools 会返回"只读模式"
+    val actions = remember(onInsert, onUpdate, onDelete) {
+        if (onInsert == null && onUpdate == null && onDelete == null) {
+            null
+        } else {
+            LedgerActions(insert = onInsert, update = onUpdate, delete = onDelete)
+        }
+    }
+
+    val listState = rememberLazyListState()
+    val lastAnswerLength = turns.lastOrNull()?.answer?.length ?: 0
+    // 新问题 / 新增量到达时贴到底部，跟随流式输出
+    LaunchedEffect(turns.size, lastAnswerLength, loading) {
+        if (turns.isNotEmpty()) {
+            runCatching { listState.animateScrollToItem(turns.lastIndex) }
         }
     }
 
     val cs = MiuixTheme.colorScheme
-    val hasResult = answer.isNotBlank() || error != null || loading
 
     // 底部为悬浮底栏让位：底栏留白（26dp + 导航栏，或 36dp）+ 药丸 52dp + 间距 12dp。
     // 关键：把这段内边距「声明为已消费」，随后 imePadding() 只会补足键盘超出它的部分，
@@ -119,71 +117,36 @@ fun AskPage(
             .imePadding()
             .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
     ) {
-        AskHeader(onSettingsClick)
+        AskHeader(
+            onSettingsClick = onSettingsClick,
+            showNewChat = turns.isNotEmpty(),
+            onNewChat = { if (!loading) askViewModel.clear() },
+        )
 
         // ---- 主区域 ----
         Box(
             Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            contentAlignment = if (hasResult) Alignment.TopStart else Alignment.Center,
+                .fillMaxWidth(),
+            contentAlignment = if (turns.isEmpty()) Alignment.Center else Alignment.TopStart,
         ) {
-            if (!hasResult) {
-                Greeting()
+            if (turns.isEmpty()) {
+                Box(Modifier.padding(horizontal = 20.dp)) { Greeting() }
             } else {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    // 用户问句：右对齐气泡
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
+                    itemsIndexed(turns) { _, turn -> TurnBlock(turn) }
+                    item {
                         Text(
-                            text = asked,
-                            color = cs.onSurface,
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp,
-                            modifier = Modifier
-                                .widthIn(max = 280.dp)
-                                .background(cs.primary.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
-                    }
-
-                    when {
-                        loading -> Text(
-                            text = "正在查账…",
+                            text = "只发送本次查询到的数据，不上传完整账本",
                             color = cs.onSurfaceVariantActions,
-                            fontSize = 15.sp,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 2.dp),
                         )
-
-                        error != null -> Text(
-                            text = error!!,
-                            color = cs.error,
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp,
-                        )
-
-                        else -> {
-                            MarkdownText(
-                                text = answer,
-                                color = cs.onSurface,
-                                fontSize = 15.sp,
-                                lineHeight = 23.sp,
-                            )
-                            Text(
-                                text = "数据在本地统计，只把本次查询的汇总发给模型",
-                                color = cs.onSurfaceVariantActions,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
                     }
                 }
             }
@@ -194,18 +157,69 @@ fun AskPage(
             value = question,
             onValueChange = { question = it },
             loading = loading,
-            onSend = { ask(question) },
-            modifier = Modifier.padding(
-                start = 20.dp,
-                end = 20.dp,
-                bottom = 8.dp,
-            ),
+            onSend = {
+                val q = question
+                question = ""
+                askViewModel.send(q, transactions, actions)
+            },
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
         )
     }
 }
 
+/** 一轮问答：右侧问句气泡 + 左侧答复（流式时逐字增长，失败时显示错误）。 */
 @Composable
-private fun AskHeader(onSettingsClick: () -> Unit) {
+private fun TurnBlock(turn: AskViewModel.Turn) {
+    val cs = MiuixTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Text(
+                text = turn.question,
+                color = cs.onSurface,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .background(cs.primary.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+        when {
+            turn.error != null -> Text(
+                text = turn.error,
+                color = cs.error,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+            )
+
+            turn.answer.isNotBlank() -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                MarkdownText(
+                    text = turn.answer,
+                    color = cs.onSurface,
+                    fontSize = 15.sp,
+                    lineHeight = 23.sp,
+                )
+                // 还在流式输出时给个光标，避免正文看起来已经结束
+                if (turn.pending) {
+                    Text(text = "▍", color = cs.primary, fontSize = 13.sp)
+                }
+            }
+
+            turn.pending -> Text(
+                text = turn.status ?: "正在查账…",
+                color = cs.onSurfaceVariantActions,
+                fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AskHeader(
+    onSettingsClick: () -> Unit,
+    showNewChat: Boolean,
+    onNewChat: () -> Unit,
+) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -226,6 +240,17 @@ private fun AskHeader(onSettingsClick: () -> Unit) {
                 text = "内容由 AI 生成",
                 color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                 fontSize = 11.sp,
+            )
+        }
+        if (showNewChat) {
+            Text(
+                text = "新对话",
+                color = MiuixTheme.colorScheme.primary,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .clickable(onClick = onNewChat)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
         IconButton(
@@ -303,7 +328,7 @@ private fun AskInputBar(
             decorationBox = { inner ->
                 if (value.isEmpty()) {
                     Text(
-                        text = "问点什么，比如这个月花了多少",
+                        text = if (loading) "正在回答上一条…" else "问点什么，比如这个月花了多少",
                         color = cs.onSurfaceVariantActions,
                         fontSize = 15.sp,
                     )
@@ -327,23 +352,5 @@ private fun AskInputBar(
                 modifier = Modifier.size(20.dp),
             )
         }
-    }
-}
-
-/**
- * 把后端抛出的原始异常整理成用户能看懂的一句话。
- * 完整堆栈/响应体已经写进 AppLog，界面上不需要暴露。
- */
-private fun friendlyError(raw: String?): String {
-    val m = raw.orEmpty()
-    return when {
-        m.contains("未登录") || m.contains("登录已过期") -> "还没有登录小米 MiMo，请先到设置页登录。"
-        m.contains("未配置 API") || m.contains("未配置模型") -> "OpenAI 兼容后端还没配置完整，请到设置页填写。"
-        m.contains("HTTP 401") -> "登录状态已失效，请到设置页重新登录 MiMo。"
-        m.contains("HTTP 400") -> "模型接口拒绝了这次请求，稍后重试或换个问法。"
-        m.contains("timeout", true) || m.contains("超时") -> "网络超时了，检查一下网络再试。"
-        m.contains("HTTP 5") -> "模型服务暂时不可用，稍后再试。"
-        m.isBlank() -> "查询失败，请稍后再试。"
-        else -> m.take(160)
     }
 }

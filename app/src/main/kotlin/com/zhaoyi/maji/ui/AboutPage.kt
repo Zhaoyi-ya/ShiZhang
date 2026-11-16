@@ -183,7 +183,6 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                     modifier = Modifier.fillMaxSize(),
                     bgModifier = if (blurOn) Modifier.layerBackdrop(backdrop) else Modifier,
                     isFullSize = true,
-                    isOs3Effect = true,
                     isDarkTheme = isDark,
                 ) {
             Box(

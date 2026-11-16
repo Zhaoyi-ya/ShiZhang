@@ -37,10 +37,26 @@ object RustBridge {
     }
     private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}\$")
 
+    /**
+     * 仅 arm64 设备可用（仓库里只有 `jniLibs/arm64-v8a/libmaji_core.so`）。
+     * 在 x86_64 模拟器上 dlopen 必然失败，所以这里必须把 [UnsatisfiedLinkError]（属于 Error）
+     * 转成普通异常：调用方清一色 `catch (e: Exception)`，Error 会直接穿透并干掉进程。
+     */
+    private const val UNSUPPORTED_ABI =
+        "当前设备/模拟器架构不支持 MiMo 原生库（仅提供 arm64-v8a），请改用真机或在设置里切到 OpenAI 兼容后端"
+
+    private val loadLock = Any()
+
     fun ensureLoaded() {
-        if (!loaded) {
-            System.loadLibrary("maji_core")
-            loaded = true
+        if (loaded) return
+        synchronized(loadLock) {
+            if (loaded) return
+            try {
+                System.loadLibrary("maji_core")
+                loaded = true
+            } catch (t: Throwable) {
+                throw IllegalStateException(UNSUPPORTED_ABI, t)
+            }
         }
     }
 
@@ -149,16 +165,18 @@ object RustBridge {
      * 会先确保 IPv4 已钉死，再暖连接。
      */
     suspend fun warmUpMiclaw(serviceToken: String, userId: String, cUserId: String): Boolean {
-        ensureLoaded()
-        awaitMiclawV4()
-        pinCachedIfAny()
+        // 全网兜底：这个方法的契约是"只返回 Boolean，绝不抛"，连 ensureLoaded 的加载失败
+        // 也必须吞掉——否则非 arm64 设备（模拟器）会在调用方协程里直接崩。
         return try {
+            ensureLoaded()
+            awaitMiclawV4()
+            pinCachedIfAny()
             val raw = withTimeoutOrNull(20_000) {
                 warmUpMiclawNative(serviceToken, userId, cUserId)
             } ?: return false
             val ok = JSONObject(raw).optBoolean("success", false)
             if (ok) lastWarmTs.set(System.currentTimeMillis())
             ok
-        } catch (_: Exception) { false }
+        } catch (_: Throwable) { false }
     }
 }

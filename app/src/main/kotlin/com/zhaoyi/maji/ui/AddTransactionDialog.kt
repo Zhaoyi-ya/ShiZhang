@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zhaoyi.maji.data.Transaction
 import com.zhaoyi.maji.data.categoriesFor
+import com.zhaoyi.maji.data.Account
 import com.zhaoyi.maji.data.TransactionType
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -73,6 +74,10 @@ fun AddTransactionDialog(
     onDismiss: () -> Unit,
     onAdd: (Transaction) -> Unit,
     editing: Transaction? = null,
+    /** 可选账户；为空时（还没建任何账户）隐藏账户选择行 */
+    accounts: List<Account> = emptyList(),
+    /** 新建时的默认账户 id（记住上次选的） */
+    defaultAccountId: String? = null,
     onDismissFinished: (() -> Unit)? = null
 ) {
     var date by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -83,6 +88,16 @@ fun AddTransactionDialog(
     var note by remember { mutableStateOf("") }
     val imagePaths = remember { mutableStateListOf<String>() }
     val activeCategories = categoriesFor(type)
+
+    // 账户选项：第一位固定是「无账户」——没选账户的流水统一归到这里，
+    // 不用逼用户先建账户才能记账，也不会让流水凭空挂到某个真实账户上。
+    val accountOptions: List<Account?> = remember(accounts) { listOf(null) + accounts }
+    var accountIndex by remember { mutableStateOf(0) }
+    LaunchedEffect(show, accounts, editing) {
+        val preferId = editing?.accountId ?: defaultAccountId
+        val idx = accountOptions.indexOfFirst { it?.id == preferId }
+        accountIndex = if (idx >= 0) idx else 0   // 默认就是"无账户"
+    }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var dateOffset by remember { mutableStateOf(0) }
@@ -150,7 +165,8 @@ fun AddTransactionDialog(
                         category = activeCategories[categoryIndex],
                         note = note.takeIf { it.isNotBlank() },
                         imagePath = imagePaths.firstOrNull(),
-                        date = date
+                        date = date,
+                        accountId = accountOptions.getOrNull(accountIndex)?.id,
                     )
                 } else {
                     Transaction(
@@ -159,7 +175,8 @@ fun AddTransactionDialog(
                         category = activeCategories[categoryIndex],
                         note = note.takeIf { it.isNotBlank() },
                         imagePath = imagePaths.firstOrNull(),
-                        date = date
+                        date = date,
+                        accountId = accountOptions.getOrNull(accountIndex)?.id,
                     )
                 }
                 onAdd(t)
@@ -206,6 +223,17 @@ fun AddTransactionDialog(
                         },
                         selectedIndex = categoryIndex,
                         onSelectedIndexChange = { categoryIndex = it },
+                    )
+                }
+                // 账户选择常显：选项里第一位固定是「无账户」，所以哪怕一个账户都没建，
+                // 这一行也要在——它表达的是"这笔归不归属某个账户"，不是"有没有账户可选"。
+                Spacer(Modifier.height(10.dp))
+                Card {
+                    IconValueSpinnerPreference(
+                        title = "账户",
+                        items = accountOptions.map { acc -> DropdownItem(text = acc?.name ?: "无账户") },
+                        selectedIndex = accountIndex.coerceIn(0, accountOptions.lastIndex),
+                        onSelectedIndexChange = { accountIndex = it },
                     )
                 }
                 Spacer(Modifier.height(10.dp))

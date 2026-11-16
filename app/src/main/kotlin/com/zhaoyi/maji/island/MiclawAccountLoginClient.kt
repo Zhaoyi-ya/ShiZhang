@@ -51,7 +51,13 @@ class MiclawAccountLoginClient {
             .getOrElse { Outcome.Failed(it.message ?: "换票失败") }
     }
 
-    fun sendTicket(flag: Int) {
+    /**
+     * 请求发送短信 / 邮箱验证码。
+     *
+     * 返回 [Result] 而不是抛异常：调用方在协程里，未捕获的异常会直接把 App 干掉
+     * （真机上 code=20024 就是这么崩的）。业务失败、参数不支持都收进 Result。
+     */
+    fun sendTicket(flag: Int): Result<Unit> = runCatching {
         check(flag == PHONE_FLAG || flag == EMAIL_FLAG) { "不支持的验证方式" }
         val r = postForm("$ACCOUNT_HOST/${if (flag == PHONE_FLAG) "identity/auth/sendPhoneTicket" else "identity/auth/sendEmailTicket"}?_dc=${System.currentTimeMillis()}",
             mapOf("_json" to "true", "retry" to "0", "icode" to "")).json()

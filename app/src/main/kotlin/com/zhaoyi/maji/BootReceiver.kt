@@ -3,7 +3,6 @@ package com.zhaoyi.maji
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.zhaoyi.maji.widget.MiniWidgetProvider
 
 /**
  * 开机自启动接收器。
@@ -23,11 +22,6 @@ class BootReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON"
         ) {
             KeepAliveService.start(context)
-            // 开机后补排一次每日 00:00 的小组件跨天刷新（App 主进程未启动时也由闹钟兜底）
-            try {
-                MiniWidgetProvider.scheduleMidnight(context)
-            } catch (_: Throwable) {
-            }
         }
     }
 }

@@ -4,29 +4,20 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * Single facade over the app's SharedPreferences files. Centralises the
- * scattered `context.getSharedPreferences("...", MODE_PRIVATE)` calls that
- * were previously inline in `DetailScreen` (`titlePrefs`),
- * `DevTestPage` (`prefs` for AI settings) and `CookieManagePage`
- * (`cookiePrefs`).
+ * 应用内 SharedPreferences 的统一入口。
  *
- * Each `Category` has its own file so that `clear()` only wipes one
- * concern at a time. All files are created lazily on first access.
+ * 每个 [Category] 对应一个独立文件，`clear()` 只会清掉一个关注点，互不影响；
+ * 文件在首次访问时惰性创建。
+ *
+ * 注意：大模型接口配置沿用历史文件 `recognition`（见 RecognitionPipeline / SettingsPage，
+ * 那边直接 getSharedPreferences），登录态在 `miclaw_session`，都不走这里。
  */
 object Prefs {
-    private const val FILE_TITLE = "title_cache"
-    private const val FILE_AI = "ai_settings"
-    private const val FILE_COOKIE = "cookie_meta"
     private const val FILE_GENERAL = "general"
-    private const val FILE_BACKUP = "backup"
     private const val FILE_NOTIFY = "notify"
 
     enum class Category(val file: String) {
-        TITLE(FILE_TITLE),
-        AI(FILE_AI),
-        COOKIE(FILE_COOKIE),
         GENERAL(FILE_GENERAL),
-        BACKUP(FILE_BACKUP),
         NOTIFY(FILE_NOTIFY),
     }
 

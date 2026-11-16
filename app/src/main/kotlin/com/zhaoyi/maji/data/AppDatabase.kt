@@ -4,82 +4,36 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Transaction::class],
-    version = 5,
+    entities = [Transaction::class, Account::class],
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
+    abstract fun accountDao(): AccountDao
 
     companion object {
+        private const val DB_NAME = "maji.db"
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
-
-        // v2 -> v3: 新增记账表 transactions
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS transactions (
-                        id TEXT NOT NULL,
-                        amount REAL NOT NULL,
-                        type TEXT NOT NULL,
-                        category TEXT NOT NULL,
-                        note TEXT,
-                        imagePath TEXT,
-                        date INTEGER NOT NULL,
-                        createdAt INTEGER NOT NULL,
-                        PRIMARY KEY(id)
-                    )
-                    """.trimIndent()
-                )
-            }
-        }
-
-        // v3 -> v4: 应用转型为「码记」——移除收藏功能，新增取件码表。
-        private val MIGRATION_3_4 = object : Migration(3, 4) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("DROP TABLE IF EXISTS items")
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS pickup_codes (
-                        id TEXT NOT NULL,
-                        code TEXT NOT NULL,
-                        kind TEXT NOT NULL,
-                        merchant TEXT NOT NULL,
-                        item TEXT NOT NULL,
-                        itemDetail TEXT NOT NULL,
-                        price TEXT NOT NULL,
-                        note TEXT NOT NULL,
-                        createdAt INTEGER NOT NULL,
-                        doneAt INTEGER,
-                        onIsland INTEGER NOT NULL,
-                        PRIMARY KEY(id)
-                    )
-                    """.trimIndent()
-                )
-            }
-        }
-
-        // v4 -> v5: 移除取件码功能，丢弃 pickup_codes 表。
-        private val MIGRATION_4_5 = object : Migration(4, 5) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("DROP TABLE IF EXISTS pickup_codes")
-            }
-        }
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "maji.db"
+                    DB_NAME
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    // 无历史用户、无真实数据：版本变化直接清库重建。
+                    // 原先 v2→v3→v4→v5 那三坨迁移（收藏 items、取件码 pickup_codes）都是为
+                    // 早已删掉的功能服务的，留着只是负担，已整体移除。
+                    //
+                    // 账户不做任何预置：用户自己建，避免"支付宝/微信"这种默认项先入为主。
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

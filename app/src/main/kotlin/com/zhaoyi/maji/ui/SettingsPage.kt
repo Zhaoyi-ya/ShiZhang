@@ -3,7 +3,10 @@ package com.zhaoyi.maji.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +33,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import com.zhaoyi.maji.MainActivity
@@ -40,11 +47,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import android.widget.Toast
 import com.zhaoyi.maji.Prefs
 import com.zhaoyi.maji.bill.BillPlatform
 import com.zhaoyi.maji.island.MiclawAccountLoginClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -192,101 +201,9 @@ fun SettingsPage(
                 bottom = innerPadding.calculateBottomPadding() + 16.dp
             )
         ) {
-            item(key = "display") {
-                SmallTitle("显示")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    WindowDropdownPreference(
-                        items = themeItems, selectedIndex = themeIdx, title = "主题",
-                        onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) }
-                    )
-                    IconValueSpinnerPreference(
-                        title = "主题色",
-                        summary = "选择应用主题色",
-                        items = accentSpinnerItems,
-                        selectedIndex = accentIdx,
-                        onSelectedIndexChange = { onAccentColorChange(accentKeys[it]) },
-                    )
-                }
-            }
-
-            item(key = "island") {
-                SmallTitle("超级岛")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    val islandItems = listOf("小米超级岛", "Live Update (Android 16)")
-                    val islandKeys = listOf("xiaomi", "live_update")
-                    val islandIdx = islandKeys.indexOf(islandMode).coerceAtLeast(0)
-                    WindowDropdownPreference(
-                        title = "岛样式",
-                        items = islandItems,
-                        selectedIndex = islandIdx,
-                        onSelectedIndexChange = { onIslandModeChange(islandKeys[it]) },
-                    )
-                }
-            }
-
-            item(key = "background") {
-                SmallTitle("后台")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    var hideFromRecents by remember {
-                        mutableStateOf(
-                            Prefs.get(ctx, Prefs.Category.GENERAL)
-                                .getBoolean(MainActivity.HIDE_FROM_RECENTS, false),
-                        )
-                    }
-                    SwitchPreference(
-                        title = "隐藏后台",
-                        summary = "在多任务最近列表隐藏本应用",
-                        checked = hideFromRecents,
-                        onCheckedChange = {
-                            hideFromRecents = it
-                            Prefs.get(ctx, Prefs.Category.GENERAL).edit()
-                                .putBoolean(MainActivity.HIDE_FROM_RECENTS, it).apply()
-                            MainActivity.applyHideFromRecents(ctx, it)
-                        },
-                    )
-                }
-            }
-
-            item(key = "data") {
-                SmallTitle("数据")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    WindowDropdownPreference(
-                        title = "导入账单",
-                        summary = "从支付宝 / 微信 / 通用CSV 导入",
-                        items = listOf("支付宝账单", "微信账单", "通用CSV"),
-                        selectedIndex = billImportIndex,
-                        onSelectedIndexChange = { index ->
-                            when (index) {
-                                0 -> pendingPlatform = BillPlatform.ALIPAY
-                                1 -> pendingPlatform = BillPlatform.WECHAT
-                                2 -> pendingPlatform = BillPlatform.GENERIC
-                                else -> {}
-                            }
-                            if (index in 0..2) billLauncher.launch("*/*")
-                            billImportIndex = -1
-                        },
-                    )
-                    ArrowPreference(
-                        title = "导出数据",
-                        summary = "导出全部账单为通用CSV（未加密）",
-                        onClick = { csvExportLauncher.launch("maji_transactions.csv") },
-                    )
-                }
-            }
-
-            item(key = "automation") {
-                SmallTitle("自动化")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    ArrowPreference(
-                        title = "通认识别白名单",
-                        summary = "命中关键词的通知自动记账",
-                        onClick = onNotifySettingsClick
-                    )
-                }
-            }
-
-            item(key = "about") {
-                SmallTitle("其他")
+            // ---- 识别与模型：大模型配置是上游，通认识别与权限检查是它的运行前提 ----
+            item(key = "model") {
+                SmallTitle("识别与模型")
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
                     val backendItems = listOf("小米 MiMo", "OpenAI 兼容")
                     val backendKeys = listOf("mimo", "openai")
@@ -324,6 +241,11 @@ fun SettingsPage(
                         },
                     )
                     ArrowPreference(
+                        title = "通认识别",
+                        summary = "命中关键词的通知自动记账",
+                        onClick = onNotifySettingsClick
+                    )
+                    ArrowPreference(
                         title = "权限检查",
                         summary = "后台运行 · 自启动 · 通知 · Shizuku · 无障碍",
                         onClick = onPermissionCheckClick
@@ -331,11 +253,85 @@ fun SettingsPage(
                 }
             }
 
-            item(key = "about2") {
-                SmallTitle("其他")
+            // ---- 记账数据 ----
+            item(key = "data") {
+                SmallTitle("记账数据")
+                Card(modifier = Modifier.padding(bottom = 12.dp)) {
+                    WindowDropdownPreference(
+                        title = "导入账单",
+                        summary = "从支付宝 / 微信 / 通用CSV 导入",
+                        items = listOf("支付宝账单", "微信账单", "通用CSV"),
+                        selectedIndex = billImportIndex,
+                        onSelectedIndexChange = { index ->
+                            when (index) {
+                                0 -> pendingPlatform = BillPlatform.ALIPAY
+                                1 -> pendingPlatform = BillPlatform.WECHAT
+                                2 -> pendingPlatform = BillPlatform.GENERIC
+                                else -> {}
+                            }
+                            if (index in 0..2) billLauncher.launch("*/*")
+                            billImportIndex = -1
+                        },
+                    )
+                    ArrowPreference(
+                        title = "导出数据",
+                        summary = "导出全部账单为通用CSV（未加密）",
+                        onClick = { csvExportLauncher.launch("maji_transactions.csv") },
+                    )
+                }
+            }
+
+            // ---- 外观与交互：从"看得见"到"看不见" ----
+            item(key = "appearance") {
+                SmallTitle("外观与交互")
+                Card(modifier = Modifier.padding(bottom = 12.dp)) {
+                    WindowDropdownPreference(
+                        items = themeItems, selectedIndex = themeIdx, title = "主题",
+                        onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) }
+                    )
+                    IconValueSpinnerPreference(
+                        title = "主题色",
+                        summary = "选择应用主题色",
+                        items = accentSpinnerItems,
+                        selectedIndex = accentIdx,
+                        onSelectedIndexChange = { onAccentColorChange(accentKeys[it]) },
+                    )
+                    val islandItems = listOf("小米超级岛", "Live Update (Android 16)")
+                    val islandKeys = listOf("xiaomi", "live_update")
+                    val islandIdx = islandKeys.indexOf(islandMode).coerceAtLeast(0)
+                    WindowDropdownPreference(
+                        title = "岛样式",
+                        items = islandItems,
+                        selectedIndex = islandIdx,
+                        onSelectedIndexChange = { onIslandModeChange(islandKeys[it]) },
+                    )
+                    var hideFromRecents by remember {
+                        mutableStateOf(
+                            Prefs.get(ctx, Prefs.Category.GENERAL)
+                                .getBoolean(MainActivity.HIDE_FROM_RECENTS, false),
+                        )
+                    }
+                    SwitchPreference(
+                        title = "隐藏后台",
+                        summary = "在多任务最近列表隐藏本应用",
+                        checked = hideFromRecents,
+                        onCheckedChange = {
+                            hideFromRecents = it
+                            Prefs.get(ctx, Prefs.Category.GENERAL).edit()
+                                .putBoolean(MainActivity.HIDE_FROM_RECENTS, it).apply()
+                            MainActivity.applyHideFromRecents(ctx, it)
+                        },
+                    )
+                }
+            }
+
+            // ---- 关于：开源许可、致谢、版本都在这一页里 ----
+            item(key = "about") {
+                SmallTitle("关于")
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
                     ArrowPreference(
                         title = "关于",
+                        summary = "版本 · 开源许可 · 致谢",
                         onClick = onAboutClick
                     )
                 }
@@ -434,8 +430,13 @@ fun SettingsPage(
                         enabled = !mimoLoading,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (mimoCaptchaBytes != null) {
+                    // 取成本地不可变变量，绕过委托属性的智能转换限制
+                    val captchaBytes = mimoCaptchaBytes
+                    if (captchaBytes != null) {
                         Spacer(Modifier.height(12.dp))
+                        // 图形验证码：服务端已经把图返回了，必须画出来，否则用户根本不知道该填什么
+                        CaptchaImage(bytes = captchaBytes)
+                        Spacer(Modifier.height(8.dp))
                         TextField(
                             value = mimoCaptcha,
                             onValueChange = { mimoCaptcha = it },
@@ -462,8 +463,11 @@ fun SettingsPage(
                             text = "发送验证码",
                             onClick = {
                                 scope.launch {
-                                    withContext(Dispatchers.IO) { mimoClient.sendTicket(mimoTwoFactorFlag) }
-                                    Toast.makeText(ctx, "验证码已发送", Toast.LENGTH_SHORT).show()
+                                    // sendTicket 内部已把业务失败装进 Result，这里只需把结果翻译成提示，
+                                    // 绝不让异常逃出协程（逃出去就是一次闪退）
+                                    val r = withContext(Dispatchers.IO) { mimoClient.sendTicket(mimoTwoFactorFlag) }
+                                    val text = r.exceptionOrNull()?.message ?: "验证码已发送"
+                                    Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -483,41 +487,55 @@ fun SettingsPage(
                             onClick = {
                                 mimoLoading = true
                                 scope.launch {
-                                    val outcome = withContext(Dispatchers.IO) {
-                                        when {
-                                            mimoTwoFactorFlag != 0 -> mimoClient.verifyTicket(mimoTwoFactorFlag, mimoTwoFactorCode)
-                                            else -> mimoClient.login(mimoAccount, mimoPassword, mimoCaptcha)
+                                    // 登录/验证链路里 check、require、网络异常都可能抛；全部兜成 Outcome.Failed，
+                                    // 只弹提示、不崩进程。取消（关弹窗）按原样抛出，交给结构化并发处理。
+                                    val outcome = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            when {
+                                                mimoTwoFactorFlag != 0 -> mimoClient.verifyTicket(mimoTwoFactorFlag, mimoTwoFactorCode)
+                                                else -> mimoClient.login(mimoAccount, mimoPassword, mimoCaptcha)
+                                            }
                                         }
+                                    }.getOrElse { e ->
+                                        if (e is CancellationException) throw e
+                                        MiclawAccountLoginClient.Outcome.Failed(
+                                            e.message?.takeIf { it.isNotBlank() }
+                                                ?: "登录失败：${e.javaClass.simpleName}"
+                                        )
                                     }
                                     withContext(Dispatchers.Main) {
-                                        when (outcome) {
-                                            is MiclawAccountLoginClient.Outcome.Authenticated -> {
-                                                com.zhaoyi.maji.island.MiclawSessionStore.save(ctx, outcome.session)
-                                                mimoLoggedIn = true
-                                                Toast.makeText(ctx, "MiMo 登录成功", Toast.LENGTH_SHORT).show()
-                                                showMimoLogin = false
-                                                // 登录成功后立即暖连接，避免首次识别冷连接失败
-                                                scope.launch(Dispatchers.IO) {
-                                                com.zhaoyi.maji.island.RustBridge.warmUpMiclaw(
-                                                    outcome.session.serviceToken,
-                                                    outcome.session.userId,
-                                                    outcome.session.cUserId,
-                                                )
+                                        try {
+                                            when (outcome) {
+                                                is MiclawAccountLoginClient.Outcome.Authenticated -> {
+                                                    com.zhaoyi.maji.island.MiclawSessionStore.save(ctx, outcome.session)
+                                                    mimoLoggedIn = true
+                                                    Toast.makeText(ctx, "MiMo 登录成功", Toast.LENGTH_SHORT).show()
+                                                    showMimoLogin = false
+                                                    // 登录成功后立即暖连接，避免首次识别冷连接失败
+                                                    scope.launch(Dispatchers.IO) {
+                                                        com.zhaoyi.maji.island.RustBridge.warmUpMiclaw(
+                                                            outcome.session.serviceToken,
+                                                            outcome.session.userId,
+                                                            outcome.session.cUserId,
+                                                        )
+                                                    }
+                                                }
+                                                is MiclawAccountLoginClient.Outcome.CaptchaRequired -> {
+                                                    mimoCaptchaBytes = outcome.imageBytes
+                                                    mimoTwoFactorFlag = 0
+                                                }
+                                                is MiclawAccountLoginClient.Outcome.TwoFactorRequired -> {
+                                                    mimoTwoFactorFlag = outcome.options.first()
+                                                    mimoCaptchaBytes = null
+                                                }
+                                                is MiclawAccountLoginClient.Outcome.Failed -> {
+                                                    Toast.makeText(ctx, outcome.message, Toast.LENGTH_LONG).show()
                                                 }
                                             }
-                                            is MiclawAccountLoginClient.Outcome.CaptchaRequired -> {
-                                                mimoCaptchaBytes = outcome.imageBytes
-                                                mimoTwoFactorFlag = 0
-                                            }
-                                            is MiclawAccountLoginClient.Outcome.TwoFactorRequired -> {
-                                                mimoTwoFactorFlag = outcome.options.first()
-                                                mimoCaptchaBytes = null
-                                            }
-                                            is MiclawAccountLoginClient.Outcome.Failed -> {
-                                                Toast.makeText(ctx, outcome.message, Toast.LENGTH_LONG).show()
-                                            }
+                                        } finally {
+                                            // 任何分支都必须解锁按钮，否则一次失败后按钮永久"登录中…"
+                                            mimoLoading = false
                                         }
-                                        mimoLoading = false
                                     }
                                 }
                             },
@@ -529,10 +547,40 @@ fun SettingsPage(
                 }
             }
         )
-
 }
 
 // ---- 辅助组件 ----
+
+/**
+ * 图形验证码图片。
+ *
+ * 服务端把验证码当成图片字节返回（`Outcome.CaptchaRequired.imageBytes`），
+ * 但登录弹窗以前只在拿到字节时**显示一个输入框**，从来不画图 —— 用户等于闭眼填空。
+ * 解码放在 remember 里：每输入一个字符就重组，重复 decode 会卡。
+ */
+@Composable
+private fun CaptchaImage(bytes: ByteArray) {
+    val bitmap = remember(bytes) {
+        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+    }
+    if (bitmap == null) {
+        Text(
+            text = "验证码图片解析失败，请重新登录",
+            color = MiuixTheme.colorScheme.error,
+            fontSize = 13.sp,
+        )
+        return
+    }
+    Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = "图形验证码",
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 120.dp)
+            .clip(RoundedCornerShape(8.dp)),
+    )
+}
 
 private class RoundedRectanglePainter(
     private val color: Color,

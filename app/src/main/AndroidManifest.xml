@@ -126,34 +126,6 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-
-        <!-- 桌面收支 Widget（2×2，标准 Android AppWidgetProvider；独立进程 :widgetProvider 控内存） -->
-        <receiver
-            android:name=".widget.MiniWidgetProvider"
-            android:exported="true"
-            android:label="码记·收支"
-            android:process=":widgetProvider">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.zhaoyi.maji.widget.TOGGLE_HIDE" />
-                <action android:name="com.zhaoyi.maji.widget.REFRESH" />
-                <action android:name="com.zhaoyi.maji.widget.MIDNIGHT" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/maji_appwidget_info" />
-        </receiver>
-
     </application>
 
 </manifest>

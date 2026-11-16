@@ -35,11 +35,6 @@ import com.zhaoyi.maji.island.CaptureHelper.toUploadJpeg
  * 前台服务：截图 → 在线大模型识别 → 存入 DB + 记账提醒。
  */
 class ScreenCaptureService : Service() {
-    companion object {
-        /** 识别完成广播：通知透明桥接页退出前台。 */
-        const val RECOGNITION_DONE = "com.zhaoyi.maji.RECOGNITION_DONE"
-    }
-
     private val scope = CoroutineScope(Dispatchers.IO)
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -154,14 +149,17 @@ class ScreenCaptureService : Service() {
         try {
             AppLog.i("识别", "开始在线识别，图片大小=${bitmap.width}x${bitmap.height}")
             val data = RecognitionPipeline.recognize(applicationContext, bitmap.toUploadJpeg())
-            val txnDao = com.zhaoyi.maji.data.AppDatabase.getInstance(applicationContext).transactionDao()
+            val db = com.zhaoyi.maji.data.AppDatabase.getInstance(applicationContext)
+            val txnDao = db.transactionDao()
+            // 截图里若出现"支付宝/微信"等品牌（模型会放进 brandName，进而进 note），就归到同名账户
+            val accounts = db.accountDao().getAllList()
 
             // 收掉「识别中」进度通知
             IslandController.dismissProgress(applicationContext)
 
             // 记账 → 普通通知（支持多笔）
             data.transactions.forEach { txn ->
-                txnDao.insert(txn)
+                txnDao.insert(com.zhaoyi.maji.data.AccountResolver.attach(accounts, txn))
             }
             if (data.transactions.isNotEmpty()) {
                 val n = data.transactions.size
@@ -195,9 +193,6 @@ class ScreenCaptureService : Service() {
             AppLog.e("识别", "识别失败", e)
             Log.d("maji_dbg", "recognize FAILED cost=${System.currentTimeMillis()-t0}ms: ${e.message}")
             toast(e.message ?: "识别失败")
-        } finally {
-            // 通知桥接透明页：识别已结束，可以退出前台
-            sendBroadcast(Intent(RECOGNITION_DONE).setPackage(packageName))
         }
     }
 
@@ -241,8 +236,6 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
-        // 兜底：无论何种退出路径，都通知桥接页退出前台
-        runCatching { sendBroadcast(Intent(RECOGNITION_DONE).setPackage(packageName)) }
         // 兜底：确保「识别中」超级岛一定下岛，避免服务异常销毁时岛残留（120s 超时之外的第二重保险）
         runCatching { IslandController.dismissProgress(applicationContext) }
         scope.cancel()

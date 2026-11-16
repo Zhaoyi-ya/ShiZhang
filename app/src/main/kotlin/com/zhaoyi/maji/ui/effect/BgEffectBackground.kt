@@ -25,7 +25,6 @@ fun BgEffectBackground(
     bgModifier: Modifier = Modifier,
     isFullSize: Boolean = false,
     effectBackground: Boolean = true,
-    isOs3Effect: Boolean = true,
     isDarkTheme: Boolean,
     alpha: () -> Float = { 1f },
     content: @Composable (BoxScope.() -> Unit),
@@ -40,10 +39,10 @@ fun BgEffectBackground(
     ) {
         val surface = MiuixTheme.colorScheme.surface
         val deviceType = DeviceType.PHONE
-        val painter = remember(isOs3Effect) { BgEffectPainter(isOs3Effect) }
+        val painter = remember { BgEffectPainter() }
 
-        val preset = remember(deviceType, isDarkTheme, isOs3Effect) {
-            BgEffectConfig.get(deviceType, isDarkTheme, isOs3Effect)
+        val preset = remember(deviceType, isDarkTheme) {
+            BgEffectConfig.get(deviceType, isDarkTheme, true)
         }
 
         val colorStage = remember { Animatable(0f) }

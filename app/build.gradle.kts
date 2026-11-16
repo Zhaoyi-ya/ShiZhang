@@ -18,8 +18,8 @@ android {
         applicationId = "com.zhaoyi.maji"
         minSdk = 33
         targetSdk = 37
-        versionCode = 49
-        versionName = "2.0-next"
+        versionCode = 50
+        versionName = "3.0"
         buildConfigField("String", "BUILD_DATE", "\"2026-06-19\"")
     }
 
@@ -51,7 +51,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 开启 R8 + 资源裁剪：未压缩时 dex 占 54MB（95% 的包体），
+            // 规则见 proguard-rules.pro（JNI 桥、Shizuku 反射、Room 生成类）。
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -114,24 +117,12 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    implementation("io.coil-kt:coil-compose:2.7.0")
-
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
     debugImplementation("org.jetbrains.compose.ui:ui-tooling:1.12.0")
 }
 
-tasks.register("printLifecycleCp") {
-    doLast {
-        val cfg = configurations.findByName("releaseCompileClasspath")
-        cfg?.files?.filter { it.name.contains("lifecycle", true) || it.name.contains("savedstate", true) }
-            ?.forEach { println("CPJAR: " + it.absolutePath) }
-        println("--- ALL containing androidx/lifecycle/ViewTreeLifecycleOwner ---")
-    }
-}
-
-// 输出 APK 文件名带上版本号，便于区分每次构建产物
 // 输出 APK 文件名带上版本号，便于区分每次构建产物。
 // 不直接改 variant API 的 outputFileName（AGP 8 + Kotlin DSL 下与 stdlib `Iterable.all` 有歧义且 API 已不可见），
 // 改为在 assembleRelease 完成后直接重命名产物文件。

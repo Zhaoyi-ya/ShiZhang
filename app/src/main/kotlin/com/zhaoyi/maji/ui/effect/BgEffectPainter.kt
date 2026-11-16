@@ -8,13 +8,10 @@ import top.yukonga.miuix.kmp.blur.asBrush
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal class BgEffectPainter(
-    private val isOs3: Boolean = true,
-) {
+internal class BgEffectPainter {
 
     val runtimeShader by lazy {
-        val shaderCode = if (isOs3) OS3_BG_FRAG else OS3_BG_FRAG
-        RuntimeShader(shaderCode).also {
+        RuntimeShader(OS3_BG_FRAG).also {
             initStaticUniforms(it)
         }
     }
@@ -143,7 +140,8 @@ internal class BgEffectPainter(
     }
 
     private fun applyPreset(deviceType: DeviceType, isDark: Boolean) {
-        val preset = BgEffectConfig.get(deviceType, isDark, isOs3)
+        // 着色器固定使用 OS3 片段（OS3_BG_FRAG），预设也必须取 OS3 那一套。
+        val preset = BgEffectConfig.get(deviceType, isDark, true)
 
         runtimeShader.setFloatUniform("uPoints", preset.points)
         runtimeShader.setFloatUniform("uLightOffset", preset.lightOffset)
