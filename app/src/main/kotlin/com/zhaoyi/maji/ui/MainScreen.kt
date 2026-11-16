@@ -67,6 +67,8 @@ import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import kotlinx.coroutines.Job
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 // 页面路由：复用 Miuix 示例 app 的 navigation3 模式，关于页做成独立的 Scene，
@@ -102,39 +104,42 @@ fun MainScreen(
         prefs.edit().putString("island_mode", v).apply()
     }
     val homeBottomPadding = 100.dp
+    // 底栏选中态 + 翻页：结构对齐 Miuix example 的 MainPagerState
+    // （selectedPage / isNavigating / syncPage，见 example/.../AppContent.kt）。
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var isNavigating by remember { mutableStateOf(false) }
     var navJob by remember { mutableStateOf<Job?>(null) }
-    var navSeq by remember { mutableIntStateOf(0) }
 
-    // 选中态跟随 pager：手动滑动时实时跟随 currentPage（高亮跟手）；
-    // 程序化翻页（switchTo）期间用 isNavigating 锁住，避免 pager 经过中间页时把选中态带偏，
-    // 进而触发底栏 onSelected 把滚动重定向到中间页（表现为「一次只换一页、还经过中间页」）。
-    // 与参考 app KernelSU-Style-UI-Kit 的 MainPagerState(selectedPage + isNavigating + syncPage) 一致。
+    // 手动滑动时高亮跟手；程序化翻页期间用 isNavigating 锁住，
+    // 避免 pager 经过中间页把选中态带偏（否则中间页会触发底栏 onSelected 重定向）。
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            if (!isNavigating) selectedTab = page
+        snapshotFlow { pagerState.currentPage }.collect {
+            if (!isNavigating && selectedTab != pagerState.currentPage) {
+                selectedTab = pagerState.currentPage
+            }
         }
     }
 
     /**
-     * 统一切换页面（对应参考 app 的 MainPagerState.animateToPage）：
-     * 先在同步点把选中目标设为 index（稳定，不随 pager 滚动经过中间页），再滚过去。
-     * 这样底栏的 selectedIndex 直接命中最终页，onSelected 不会被中间页触发，点击可直达目标页。
+     * 切换页面（对应官方 MainPagerState.animateToPage）：
+     * 先在同步点把选中目标设为 index，再用 Miuix 的 springAnimateToPage 滚过去，
+     * 这样底栏 selectedIndex 直接命中最终页，点击可直达而不经过中间页。
      */
     fun switchTo(index: Int) {
         if (index == selectedTab) return
         navJob?.cancel()
         selectedTab = index
         isNavigating = true
-        val seq = ++navSeq
         navJob = scope.launch {
+            val myJob = coroutineContext.job
             try {
-                pagerState.animateScrollToPage(index)
+                pagerState.springAnimateToPage(index)
             } finally {
-                if (seq == navSeq) {
+                if (navJob == myJob) {
                     isNavigating = false
-                    selectedTab = pagerState.currentPage
+                    if (pagerState.currentPage != index) {
+                        selectedTab = pagerState.currentPage
+                    }
                 }
             }
         }

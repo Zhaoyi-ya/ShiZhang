@@ -65,10 +65,10 @@
 以下与 App 内「设置 → 第三方开源许可」页一致，码记在这些项目的基础上开发：
 
 - [Miuix](https://github.com/compose-miuix-ui/miuix) —— HyperOS / MIUI 设计语言组件库（Apache-2.0）
-- [Lucide](https://github.com/lucide-icons/lucide) —— 分类图标（ISC）；Compose 封装 [compose-icons](https://github.com/composablehorizons/compose-icons)（MIT）
+- [Lucide](https://github.com/lucide-icons/lucide) —— 分类图标的美术资产（ISC）
+- [compose-icons](https://github.com/composablehorizons/compose-icons) —— Lucide 图标的 Compose 封装，实际依赖产物（MIT）
 - [miuix-skill](https://github.com/limczhh/miuix-skill) —— Miuix 组件用法参考（许可见仓库）
 - [BeeCount](https://github.com/TNT-Likely/BeeCount) —— 记账交互参考（自定义许可，见仓库）
-- [KernelSU-Style-UI-Kit](https://github.com/chenaizhang/KernelSU-Style-UI-Kit) —— UI 风格参考（GPL-3.0）
 - [Maling-Island](https://github.com/SiberiaApp/Maling-Island) —— 超级岛实现参考（AGPL-3.0）
 - [SignalDock](https://github.com/jizizr/signaldock) —— 上岛 / Dock 交互参考（GPL-3.0）
 
