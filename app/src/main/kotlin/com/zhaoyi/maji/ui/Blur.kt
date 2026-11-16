@@ -72,11 +72,12 @@ fun BlurTopBar(
     blurActive: Boolean,
     useProgressive: Boolean,
     hazeState: HazeState,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     if (useProgressive) {
         Box(
-            Modifier.hazeEffect(
+            modifier.hazeEffect(
                 state = hazeState,
                 style = HazeDefaults.style(
                     backgroundColor = MiuixTheme.colorScheme.surface,
@@ -95,8 +96,15 @@ fun BlurTopBar(
 }
 
 /**
- * 内容容器：默认用 Miuix layerBackdrop 捕获内容供顶栏模糊消费；
- * 渐进用 Haze 的 `haze()` 捕获内容（供 [BlurTopBar] 的 hazeChild 消费）。
+ * 内容容器：同时捕获两份内容。
+ *
+ * - `layerBackdrop` 给 Miuix 的 textureBlur / glass 体系采样（Modifier.glass、glassPanel、
+ *   GlassIconButton、GlassDropdownPreference 全都只认它）；
+ * - `hazeSource` 给渐进模糊（[BlurTopBar] 的 hazeChild）采样。
+ *
+ * 这两者以前是 if/else 二选一：只要开着"渐进模糊"，backdrop 就永远没内容，
+ * 玻璃效果采样到透明 → 按钮/下拉看起来"没有背景"。现在两者都挂，互不影响。
+ *
  * 顶栏是兄弟节点，绝不放进被捕获的层里（对齐各页安全约束）。
  */
 @Composable
@@ -107,10 +115,8 @@ fun BlurContentBox(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val boxModifier = if (useProgressive) {
-        Modifier.hazeSource(state = hazeState)
-    } else {
-        if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier
-    }
+    val boxModifier = Modifier
+        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+        .then(if (useProgressive) Modifier.hazeSource(state = hazeState) else Modifier)
     Box(modifier = modifier.then(boxModifier)) { content() }
 }

@@ -72,7 +72,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun AskPage(
     transactions: List<Transaction>,
-    onSettingsClick: () -> Unit = {},
     onInsert: (suspend (Transaction) -> Unit)? = null,
     onUpdate: (suspend (Transaction) -> Unit)? = null,
     onDelete: (suspend (String) -> Unit)? = null,
@@ -118,7 +117,6 @@ fun AskPage(
             .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
     ) {
         AskHeader(
-            onSettingsClick = onSettingsClick,
             showNewChat = turns.isNotEmpty(),
             onNewChat = { if (!loading) askViewModel.clear() },
         )
@@ -216,7 +214,6 @@ private fun TurnBlock(turn: AskViewModel.Turn) {
 
 @Composable
 private fun AskHeader(
-    onSettingsClick: () -> Unit,
     showNewChat: Boolean,
     onNewChat: () -> Unit,
 ) {
@@ -251,16 +248,6 @@ private fun AskHeader(
                     .align(Alignment.CenterStart)
                     .clickable(onClick = onNewChat)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-        }
-        IconButton(
-            onClick = onSettingsClick,
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            Icon(
-                imageVector = MiuixIcons.Settings,
-                contentDescription = "设置",
-                tint = MiuixTheme.colorScheme.onBackground,
             )
         }
     }

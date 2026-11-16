@@ -54,9 +54,9 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -135,18 +135,22 @@ fun NotifySettingsPage(
         topBar = {
             BlurTopBar(backdrop, blurActive, useProgressive, hazeState) {
                 CollapseTopBar(
-                    title = if (multiSelect) "已选 ${selected.size} 项" else "通认识别",
+                    title = if (multiSelect) "已选 ${selected.size} 项" else "通知识别",
                     scrollBehavior = scrollBehavior,
                     barColor = barColor,
                     navigationIcon = {
-                        IconButton(onClick = {
+                        GlassTopIconButton(
+                            onClick = {
                             if (multiSelect) {
                                 multiSelect = false
                                 selected.clear()
                             } else {
                                 onBack()
                             }
-                        }) {
+                            },
+                            backdrop = backdrop,
+                            scrolled = listState.canScrollBackward,
+                        ) {
                             Icon(
                                 if (multiSelect) MiuixIcons.Close else MiuixIcons.ChevronBackward,
                                 contentDescription = if (multiSelect) "退出多选" else "返回",
@@ -155,19 +159,24 @@ fun NotifySettingsPage(
                     },
                     actions = {
                         if (multiSelect) {
-                            IconButton(onClick = {
-                                selected.clear()
-                                selected.addAll(keywords)
-                            }) {
+                            GlassTopIconButton(
+                                onClick = {
+                                    selected.clear()
+                                    selected.addAll(keywords)
+                                },
+                                backdrop = backdrop,
+                                scrolled = listState.canScrollBackward,
+                            ) {
                                 Icon(
                                     MiuixIcons.SelectAll,
                                     tint = MiuixTheme.colorScheme.onSurface,
                                     contentDescription = "全选",
                                 )
                             }
-                            IconButton(
-                                onClick = { deleteSelected() },
-                                enabled = selected.isNotEmpty(),
+                            GlassTopIconButton(
+                                onClick = { if (selected.isNotEmpty()) deleteSelected() },
+                                backdrop = backdrop,
+                                scrolled = listState.canScrollBackward,
                             ) {
                                 Icon(
                                     MiuixIcons.Delete,
@@ -215,7 +224,7 @@ fun NotifySettingsPage(
                 ),
             ) {
                 item(key = "notify") {
-                    SmallTitle("通认识别")
+                    SmallTitle("通知识别")
                     Card(modifier = Modifier.padding(bottom = 12.dp)) {
                         Text(
                             text = if (listenerAlive) "监听服务：运行中" else "监听服务：未运行（请杀掉后台后重新打开码记）",
@@ -337,11 +346,10 @@ fun NotifySettingsPage(
                 }
             }
         }
-    }
-
     // 添加关键词弹窗（+ 号触发）：单条输入框，直接代表「添加」
-    WindowDialog(
+    GlassDialog(
         show = addMode,
+        backdrop = backdrop,
         title = "添加关键词",
         summary = "命中该关键词的通知才会交给大模型（含支付类词可自动记账）",
         onDismissRequest = { addMode = false },
@@ -375,6 +383,7 @@ fun NotifySettingsPage(
                     )
                 }
             }
-        },
+        }
     )
+    }
 }

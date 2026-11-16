@@ -19,6 +19,4 @@ data class Transaction(
     val imagePath: String? = null,
     val date: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
-    /** 所属账户 id；老数据或未指定时为 null，统计时按"未分类账户"处理。 */
-    val accountId: String? = null,
 )

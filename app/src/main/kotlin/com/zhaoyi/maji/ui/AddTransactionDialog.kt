@@ -1,6 +1,7 @@
 package com.zhaoyi.maji.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +31,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zhaoyi.maji.data.Transaction
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import com.zhaoyi.maji.data.categoriesFor
-import com.zhaoyi.maji.data.Account
 import com.zhaoyi.maji.data.TransactionType
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -41,11 +43,28 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.icon.extended.ExpandLess
+import top.yukonga.miuix.kmp.icon.extended.ExpandMore
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -68,16 +87,28 @@ private fun dayOffsetBetween(base: Calendar, target: Calendar): Int {
     return ((target.atStartOfDay().timeInMillis - base.atStartOfDay().timeInMillis) / msPerDay).toInt()
 }
 
+
+/**
+ * 输入框在玻璃抽屉里的底色。
+ *
+ * 抽屉的玻璃容器色是 `background`（浅色 #F7F7F7），TextField 默认的 secondaryContainer
+ * 是 #F0F0F0、surfaceContainerHighest 是 #E8E8E8 —— 三者只差 7~8 级，再被玻璃模糊一抹，
+ * 输入框就等于没有边界。所以要跳到更外一档，并用不透明色，不再叠半透明：
+ * 浅色 #E2E2E2（比背景深约 21 级），深色 #3E3E3E（比背景亮约 36 级）。
+ */
+@Composable
+private fun fieldBackground(): Color {
+    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) Color(0xFF3E3E3E) else Color(0xFFE2E2E2)
+}
+
 @Composable
 fun AddTransactionDialog(
     show: Boolean,
+    backdrop: Backdrop? = null,
     onDismiss: () -> Unit,
     onAdd: (Transaction) -> Unit,
     editing: Transaction? = null,
-    /** 可选账户；为空时（还没建任何账户）隐藏账户选择行 */
-    accounts: List<Account> = emptyList(),
-    /** 新建时的默认账户 id（记住上次选的） */
-    defaultAccountId: String? = null,
     onDismissFinished: (() -> Unit)? = null
 ) {
     var date by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -89,16 +120,8 @@ fun AddTransactionDialog(
     val imagePaths = remember { mutableStateListOf<String>() }
     val activeCategories = categoriesFor(type)
 
-    // 账户选项：第一位固定是「无账户」——没选账户的流水统一归到这里，
-    // 不用逼用户先建账户才能记账，也不会让流水凭空挂到某个真实账户上。
-    val accountOptions: List<Account?> = remember(accounts) { listOf(null) + accounts }
-    var accountIndex by remember { mutableStateOf(0) }
-    LaunchedEffect(show, accounts, editing) {
-        val preferId = editing?.accountId ?: defaultAccountId
-        val idx = accountOptions.indexOfFirst { it?.id == preferId }
-        accountIndex = if (idx >= 0) idx else 0   // 默认就是"无账户"
-    }
-
+    // GlassSegmentedTabRow 要求非空 Backdrop；关闭模糊时用空采样源兜底
+    val segBackdrop = backdrop ?: rememberLayerBackdrop {}
     var showDatePicker by remember { mutableStateOf(false) }
     var dateOffset by remember { mutableStateOf(0) }
     var pickHour by remember { mutableStateOf(initCal.get(Calendar.HOUR_OF_DAY)) }
@@ -130,7 +153,11 @@ fun AddTransactionDialog(
             if (editing != null) {
                 amountText = if (editing.amount % 1.0 == 0.0) editing.amount.toInt().toString() else editing.amount.toString()
                 type = editing.type
-                categoryIndex = categoriesFor(type).indexOf(editing.category).coerceAtLeast(0)
+                // 旧数据的分类可能不在当前清单里（清单扩充/类型不匹配），不能 coerceAtLeast(0)
+                // —— 那会静默把分类改成第一项「餐饮」。先收敛到合法值，再取索引。
+                val allowed = categoriesFor(type)
+                val safe = com.zhaoyi.maji.data.normalizeCategory(editing.category, type)
+                categoryIndex = allowed.indexOf(safe).coerceAtLeast(0)
                 note = editing.note ?: ""
                 date = editing.date
                 imagePaths.clear()
@@ -146,8 +173,9 @@ fun AddTransactionDialog(
         }
     }
 
-    WindowBottomSheet(
+    GlassBottomSheet(
         show = show,
+        backdrop = backdrop,
         title = if (editing != null) "编辑记录" else "记一笔",
         startAction = {
             IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
@@ -166,7 +194,6 @@ fun AddTransactionDialog(
                         note = note.takeIf { it.isNotBlank() },
                         imagePath = imagePaths.firstOrNull(),
                         date = date,
-                        accountId = accountOptions.getOrNull(accountIndex)?.id,
                     )
                 } else {
                     Transaction(
@@ -176,7 +203,6 @@ fun AddTransactionDialog(
                         note = note.takeIf { it.isNotBlank() },
                         imagePath = imagePaths.firstOrNull(),
                         date = date,
-                        accountId = accountOptions.getOrNull(accountIndex)?.id,
                     )
                 }
                 onAdd(t)
@@ -191,10 +217,16 @@ fun AddTransactionDialog(
                 Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)
             ) {
                 Spacer(Modifier.height(4.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LedgerTypeChip(selected = type == TransactionType.EXPENSE, label = "支出", modifier = Modifier.weight(1f)) { type = TransactionType.EXPENSE; categoryIndex = 0 }
-                    LedgerTypeChip(selected = type == TransactionType.INCOME, label = "收入", modifier = Modifier.weight(1f)) { type = TransactionType.INCOME; categoryIndex = 0 }
-                }
+                GlassSegmentedTabRow(
+                    tabs = listOf("支出", "收入"),
+                    selectedIndex = if (type == TransactionType.EXPENSE) 0 else 1,
+                    onSelect = {
+                        type = if (it == 0) TransactionType.EXPENSE else TransactionType.INCOME
+                        categoryIndex = 0
+                    },
+                    backdrop = segBackdrop,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(10.dp))
                 TextField(
                     value = amountText,
@@ -202,44 +234,117 @@ fun AddTransactionDialog(
                     label = "金额",
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    // 玻璃弹窗里的输入框默认底色与玻璃面同色系，会糊在一起
+                    colors = TextFieldDefaults.textFieldColors(
+                            backgroundColor = fieldBackground(),
+                        ),
                 )
                 Spacer(Modifier.height(10.dp))
-                Card {
-                    IconValueSpinnerPreference(
+                var categoryExpanded by remember { mutableStateOf(false) }
+                Card(
+                    colors = CardDefaults.defaultColors(color = fieldBackground()),
+                ) {
+                    // 照搬官方示例 "Click to expand a Switch" 的写法：
+                    // 一行可点，AnimatedVisibility(fadeIn + expandVertically) 向下展开，
+                    // 分类项用 BasicComponent 承载图标 + 名称。
+                    BasicComponent(
                         title = "分类",
-                        items = activeCategories.map { cat ->
-                            DropdownItem(
-                                text = cat,
-                                icon = { modifier ->
-                                    Icon(
-                                        imageVector = categoryVisual(cat).icon,
-                                        contentDescription = null,
-                                        modifier = modifier,
-                                        tint = categoryVisual(cat).color,
-                                    )
-                                },
+                        summary = activeCategories[categoryIndex],
+                        startAction = {
+                            val v = categoryVisual(activeCategories[categoryIndex])
+                            Icon(
+                                imageVector = v.icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = v.color,
                             )
                         },
-                        selectedIndex = categoryIndex,
-                        onSelectedIndexChange = { categoryIndex = it },
+                        endActions = {
+                            Icon(
+                                imageVector = if (categoryExpanded) MiuixIcons.ExpandLess else MiuixIcons.ExpandMore,
+                                contentDescription = if (categoryExpanded) "收起" else "展开",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                        },
+                        onClick = { categoryExpanded = !categoryExpanded },
                     )
-                }
-                // 账户选择常显：选项里第一位固定是「无账户」，所以哪怕一个账户都没建，
-                // 这一行也要在——它表达的是"这笔归不归属某个账户"，不是"有没有账户可选"。
-                Spacer(Modifier.height(10.dp))
-                Card {
-                    IconValueSpinnerPreference(
-                        title = "账户",
-                        items = accountOptions.map { acc -> DropdownItem(text = acc?.name ?: "无账户") },
-                        selectedIndex = accountIndex.coerceIn(0, accountOptions.lastIndex),
-                        onSelectedIndexChange = { accountIndex = it },
-                    )
+                    AnimatedVisibility(
+                        visible = categoryExpanded,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically(),
+                    ) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            maxItemsInEachRow = 4,
+                        ) {
+                            activeCategories.forEachIndexed { i, cat ->
+                                val v = categoryVisual(cat)
+                                val selected = i == categoryIndex
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            categoryIndex = i
+                                            categoryExpanded = false
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                v.color.copy(alpha = if (selected) 0.28f else 0.14f),
+                                            )
+                                            // 选中项加一圈主色描边，和未选中拉开差别
+                                            .then(
+                                                if (selected) {
+                                                    Modifier.border(
+                                                        width = 2.dp,
+                                                        color = MiuixTheme.colorScheme.primary,
+                                                        shape = CircleShape,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = v.icon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                            tint = v.color,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = cat,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = if (selected) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        },
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Card(
                     onClick = { showDatePicker = true },
-                    modifier = Modifier.fillMaxWidth()
+                    colors = CardDefaults.defaultColors(color = fieldBackground()),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -251,7 +356,16 @@ fun AddTransactionDialog(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                TextField(value = note, onValueChange = { note = it }, label = "备注（选填）", singleLine = false, modifier = Modifier.fillMaxWidth())
+                TextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = "备注（选填）",
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = TextFieldDefaults.textFieldColors(
+                            backgroundColor = fieldBackground(),
+                        ),
+                )
                 if (imagePaths.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text("已附 ${imagePaths.size} 张截图（后续可用于识别）", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -268,8 +382,9 @@ fun AddTransactionDialog(
         summaryFormat.format(cal.time)
     }
 
-    WindowDialog(
+    GlassDialog(
         show = showDatePicker,
+        backdrop = backdrop,
         title = "选择时间",
         onDismissRequest = { showDatePicker = false },
         onDismissFinished = {}
@@ -339,14 +454,3 @@ fun AddTransactionDialog(
     }
 }
 
-@Composable
-private fun LedgerTypeChip(selected: Boolean, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val bg = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainer
-    val fg = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurfaceVariantSummary
-    Box(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(bg).clickable { onClick() }.padding(vertical = 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, style = MiuixTheme.textStyles.body2, color = fg)
-    }
-}

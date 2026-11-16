@@ -7,13 +7,13 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Transaction::class, Account::class],
-    version = 6,
+    entities = [Transaction::class],
+    // 账户功能已移除，schema 变化；无真实数据，靠 destructive fallback 清库重建
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
-    abstract fun accountDao(): AccountDao
 
     companion object {
         private const val DB_NAME = "maji.db"
@@ -32,7 +32,6 @@ abstract class AppDatabase : RoomDatabase() {
                     // 原先 v2→v3→v4→v5 那三坨迁移（收藏 items、取件码 pickup_codes）都是为
                     // 早已删掉的功能服务的，留着只是负担，已整体移除。
                     //
-                    // 账户不做任何预置：用户自己建，避免"支付宝/微信"这种默认项先入为主。
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

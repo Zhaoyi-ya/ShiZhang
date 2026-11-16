@@ -51,7 +51,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
@@ -113,7 +113,11 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                     color = barColor,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        IconButton(onClick = onBack) { Icon(MiuixIcons.ChevronBackward, "返回") }
+                        GlassTopIconButton(
+                            onClick = onBack,
+                            backdrop = backdrop,
+                            scrolled = scrollBehavior.state.contentOffset < 0f,
+                        ) { Icon(MiuixIcons.ChevronBackward, "返回") }
                     },
                 )
             }

@@ -84,24 +84,33 @@ kotlin {
 }
 
 dependencies {
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    // Miuix 1.0.9（main 分支）：尚未发布到 Maven，使用从主分支源码本地构建的 AAR。
+    // 包含 glass / material 体系；0.9.4 的 Maven 坐标已移除，避免两代类冲突。
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    // 1.0.9 AAR 的外部依赖（AAR 不带 POM，必须显式声明）
+    implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
+    // Miuix 1.0.9 的 NavDisplay 引用了 lifecycle 2.11 新增的 ViewModelStoreOwnerDefaults，
+    // 2.10.0 里没有这个类，会在 Compose attach 时抛 NoClassDefFoundError。
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime:2.11.0")
+    implementation("org.jetbrains.compose.material3:material3-window-size-class:1.12.0-alpha03")
+    implementation("com.materialkolor:material-color-utilities:6.0.0")
+    // 分类图标：Lucide 线性图标（2px 描边/圆角，与 Miuix 风格一致；
+    // Miuix 图标集不含餐饮、购物、医疗等生活类目）
+    implementation("com.composables:icons-lucide-cmp:2.2.1")
 
     // 渐进模糊（Progressive blur）：Haze 库，用于设置「模糊样式=渐进」时替换 Miuix 默认毛玻璃
     implementation("dev.chrisbanes.haze:haze:1.7.2")
 
     // 页面层级跳转：Miuix 0.9.4 起导航为自研实现（top.yukonga.miuix.kmp.nav），
     // 取代 0.9.3 里 fork 自 AndroidX navigation3 的 miuix-navigation3-ui。
-    implementation("top.yukonga.miuix.kmp:miuix-nav-android:0.9.4")
-    implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
 
     implementation("org.jetbrains.compose.runtime:runtime:1.12.0")
     implementation("org.jetbrains.compose.foundation:foundation:1.12.0")
     // Compose Multiplatform 1.12.0 的 material3 包装版本为 1.12.0-alpha03（1.12.0 不存在）
     implementation("org.jetbrains.compose.material3:material3:1.12.0-alpha03")
-    implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
+    // 旧的 Material 图标集已移除：导航/顶栏用 Miuix 原生图标，分类用 Lucide
     implementation("org.jetbrains.compose.ui:ui:1.12.0")
     implementation("org.jetbrains.compose.ui:ui-graphics:1.12.0")
     implementation("org.jetbrains.compose.ui:ui-tooling-preview:1.12.0")

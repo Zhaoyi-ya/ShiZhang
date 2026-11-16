@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,14 +32,21 @@ import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhaoyi.maji.Prefs
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.SettingsFill
+import top.yukonga.miuix.kmp.icon.glass.Ai
+import top.yukonga.miuix.kmp.icon.glass.AppData
+import top.yukonga.miuix.kmp.icon.glass.AfterSalesPolicy
 import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.highlight.Highlight
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
@@ -64,14 +73,10 @@ import kotlinx.coroutines.launch
 // 由 NavDisplay 负责带层级（背景页退 1/4 + 变暗）的推入/退出动画。
 private sealed interface ScreenRoute : NavKey
 private data object ScreenMain : ScreenRoute
-private data object ScreenSettings : ScreenRoute
 private data object ScreenAbout : ScreenRoute
 private data object ScreenLicense : ScreenRoute
 private data object ScreenPermissionCheck : ScreenRoute
 private data object ScreenNotifySettings : ScreenRoute
-
-/** 记住上次记账用的账户，新建时默认选中 */
-private const val LAST_ACCOUNT_KEY = "last_account_id"
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class)
 @Composable
@@ -85,8 +90,9 @@ fun MainScreen(
     val scope = rememberCoroutineScope()
     // 账本书籍数据：问账页需要全量列表做本地聚合，统一在顶层收集一次
     val transactions by viewModel.transactions.collectAsState()
-    val accounts by viewModel.accounts.collectAsState()
     var showAddTransaction by remember { mutableStateOf(false) }
+    // 搜索是整页覆盖层，状态放在首页顶层：放在 pager 子页里会跟着页面复用/焦点跑偏
+    var searchOpen by remember { mutableStateOf(false) }
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
     val prefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
@@ -151,20 +157,11 @@ fun MainScreen(
 
     // ---- 多选状态（记账） ----
     var ledgerMultiSelect by remember { mutableStateOf(false) }
-    // 账户页多选（与记账页各管一套，互不影响）
-    var accountMultiSelect by remember { mutableStateOf(false) }
-    val accountSelected = remember { mutableStateListOf<String>() }
-    // 账户编辑弹窗：FAB 与列表点击都往这里塞数据
-    var accountEditing by remember { mutableStateOf<com.zhaoyi.maji.data.Account?>(null) }
-    var showAccountDialog by remember { mutableStateOf(false) }
     var ledgerSelected = remember { mutableStateListOf<String>() }
 
     // ---- 页面导航栈：直接用 Miuix 0.9.4 的 NavDisplay（top.yukonga.miuix.kmp.nav）----
     val backStack = remember { mutableStateListOf<NavKey>(ScreenMain) }
     val popAbout: () -> Unit = {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-    }
-    val popSettings: () -> Unit = {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
     val popLicense: () -> Unit = {
@@ -182,8 +179,6 @@ fun MainScreen(
         onBack = {
             when {
                 ledgerMultiSelect -> { ledgerMultiSelect = false; ledgerSelected.clear() }
-                accountMultiSelect -> { accountMultiSelect = false; accountSelected.clear() }
-                backStack.size > 1 && backStack.last() is ScreenSettings -> popSettings()
                 backStack.size > 1 && backStack.last() is ScreenAbout -> popAbout()
                 backStack.size > 1 && backStack.last() is ScreenLicense -> popLicense()
                 backStack.size > 1 && backStack.last() is ScreenPermissionCheck -> popPermissionCheck()
@@ -204,11 +199,7 @@ fun MainScreen(
                 Scaffold(
                     bottomBar = {
                         AnimatedContent(
-                            targetState = when {
-                                ledgerMultiSelect -> "ledger"
-                                accountMultiSelect -> "account"
-                                else -> "tabs"
-                            },
+                            targetState = if (ledgerMultiSelect) "ledger" else "tabs",
                             transitionSpec = {
                                 fadeIn(tween(280)) + slideInVertically(initialOffsetY = { it }) togetherWith
                                     fadeOut(tween(280)) + slideOutVertically(targetOffsetY = { it })
@@ -217,7 +208,6 @@ fun MainScreen(
                             when (st) {
                                 "ledger" -> ActionBar(
                                     homeBackdrop = homeBackdrop,
-                                    blurActive = blurActive,
                                     items = listOf(
                                         ActionSpec("取消", MiuixIcons.Close, { ledgerMultiSelect = false; ledgerSelected.clear() }),
                                         ActionSpec(
@@ -231,79 +221,33 @@ fun MainScreen(
                                         )
                                     )
                                 )
-                                "account" -> ActionBar(
-                                    homeBackdrop = homeBackdrop,
-                                    blurActive = blurActive,
+                                else -> GlassNavigationBar(
+                                    // OS4 玻璃导航栏：四个 tab 等宽，右侧「+」作为独立尾部操作。
+                                    // 背景采样源是 Scaffold 内容层的 homeBackdrop，不在采样范围内。
                                     items = listOf(
-                                        ActionSpec("取消", MiuixIcons.Close, { accountMultiSelect = false; accountSelected.clear() }),
-                                        ActionSpec(
-                                            "删除(${accountSelected.size})",
-                                            MiuixIcons.Delete,
-                                            {
-                                                val targets = accounts.filter { it.id in accountSelected }
-                                                scope.launch { viewModel.removeAccounts(targets) }
-                                                accountMultiSelect = false; accountSelected.clear()
-                                            },
-                                            enabled = accountSelected.isNotEmpty()
-                                        )
-                                    )
-                                )
-                                else -> {
-                                    val floatingBarColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
-                                    val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
-                                    val isDark = isSystemInDarkTheme()
-                                    val floatingHighlight = remember(isDark) {
-                                        if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
-                                    }
-                                    HomeBottomBar(
-                                        modifier = if (blurActive) {
-                                            Modifier.textureBlur(
-                                                backdrop = homeBackdrop,
-                                                shape = floatingBarShape,
-                                                blurRadius = 25f,
-                                                colors = BlurDefaults.blurColors(
-                                                    blendColors = listOf(
-                                                        BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f))
-                                                    )
-                                                ),
-                                                highlight = floatingHighlight,
+                                        GlassNavigationItem(MiuixIcons.Glass.AfterSalesPolicy, label = "记账"),
+                                        GlassNavigationItem(MiuixIcons.Glass.AppData, label = "报表"),
+                                        GlassNavigationItem(MiuixIcons.Glass.Ai, label = "问问"),
+                                        GlassNavigationItem(MiuixIcons.Glass.SettingsFill, label = "设置"),
+                                    ),
+                                    selectedIndex = selectedTab,
+                                    onSelect = { switchTo(it) },
+                                    backdrop = homeBackdrop,
+                                    // 官方示例用 24dp：不写 modifier 会撑满屏幕两边
+                                    modifier = Modifier.padding(horizontal = 24.dp),
+                                    trailingAction = {
+                                        GlassIconButton(
+                                            onClick = { showAddTransaction = true },
+                                            backdrop = homeBackdrop,
+                                            size = GlassNavigationBarDefaults.Height,
+                                        ) {
+                                            Icon(
+                                                imageVector = MiuixIcons.Add,
+                                                contentDescription = "记一笔",
                                             )
-                                        } else {
-                                            Modifier
-                                        },
-                                        color = floatingBarColor,
-                                        onAddClick = {
-                                            if (selectedTab == 1) {
-                                                // 账户页：添加账户
-                                                accountEditing = null
-                                                showAccountDialog = true
-                                            } else {
-                                                showAddTransaction = true
-                                            }
-                                        },
-                                    ) {
-                                        FloatingNavigationBarItem(
-                                            selected = selectedTab == 0,
-                                            onClick = { switchTo(0) },
-                                            icon = MiuixIcons.Notes, label = "记账"
-                                        )
-                                        FloatingNavigationBarItem(
-                                            selected = selectedTab == 1,
-                                            onClick = { switchTo(1) },
-                                            icon = MiuixIcons.BankCards, label = "账户"
-                                        )
-                                        FloatingNavigationBarItem(
-                                            selected = selectedTab == 2,
-                                            onClick = { switchTo(2) },
-                                            icon = MiuixIcons.Report, label = "报表"
-                                        )
-                                        FloatingNavigationBarItem(
-                                            selected = selectedTab == 3,
-                                            onClick = { switchTo(3) },
-                                            icon = MiuixIcons.Answer, label = "问问"
-                                        )
-                                    }
-                                }
+                                        }
+                                    },
+                                )
                             }
                         }
                     },
@@ -313,15 +257,11 @@ fun MainScreen(
                     BackHandler(enabled = ledgerMultiSelect) {
                         ledgerMultiSelect = false; ledgerSelected.clear()
                     }
-                    BackHandler(enabled = accountMultiSelect) {
-                        accountMultiSelect = false; accountSelected.clear()
-                    }
                     HorizontalPager(state = pagerState) { page ->
                         when (page) {
                             0 -> LedgerPage(
                                 viewModel = viewModel,
                                 bottomPadding = homeBottomPadding,
-                                onSettingsClick = { backStack.add(ScreenSettings) },
                                 multiSelect = ledgerMultiSelect,
                                 selectedIds = ledgerSelected,
                                 onEnterMultiSelect = {
@@ -333,57 +273,112 @@ fun MainScreen(
                                     ledgerSelected.clear()
                                 },
                                 pendingEditTxnId = pendingEditTxnId,
-                                onConsumePendingEdit = { pendingEditTxnId = null }
+                                onConsumePendingEdit = { pendingEditTxnId = null },
+                                searchExpanded = searchOpen,
+                                onSearchClick = { searchOpen = true },
                             )
-                            1 -> AccountsPage(
+                            1 -> ReportPage(
                                 viewModel = viewModel,
                                 bottomPadding = homeBottomPadding,
-                                multiSelect = accountMultiSelect,
-                                selectedIds = accountSelected,
-                                onEnterMultiSelect = { id ->
-                                    accountMultiSelect = true
-                                    accountSelected.add(id)
-                                },
-                                onExitMultiSelect = {
-                                    accountMultiSelect = false
-                                    accountSelected.clear()
-                                },
-                                onEdit = { accountEditing = it; showAccountDialog = true },
                             )
-                            2 -> ReportPage(
-                                viewModel = viewModel,
-                                bottomPadding = homeBottomPadding,
-                                onSettingsClick = { backStack.add(ScreenSettings) }
-                            )
-                            3 -> AskPage(
+                            2 -> AskPage(
                                 transactions = transactions,
-                                onSettingsClick = { backStack.add(ScreenSettings) },
                                 onInsert = { viewModel.insertNow(it) },
                                 onUpdate = { viewModel.updateNow(it) },
                                 onDelete = { viewModel.deleteNow(it) },
                             )
+                            3 -> SettingsPage(
+                                onAboutClick = { backStack.add(ScreenAbout) },
+                                onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
+                                onThemeChange = onThemeChange,
+                                onAccentColorChange = { accent ->
+                                    genPrefs.edit().putString("accent_color", accent).apply()
+                                    (context as? android.app.Activity)?.recreate()
+                                },
+                                refreshKey = 0,
+                                showBack = false,
+                                bottomPadding = homeBottomPadding,
+                                islandMode = islandMode,
+                                onIslandModeChange = onIslandModeChange,
+                                onNotifySettingsClick = { backStack.add(ScreenNotifySettings) },
+                            )
+                        }
+                    }
+
+                    GlassSearchOverlay(
+                        expanded = searchOpen,
+                        onDismissRequest = { searchOpen = false },
+                        label = "搜索账单",
+                    ) { query ->
+                        val q = query.trim()
+                        val results = if (q.isEmpty()) emptyList() else transactions.filter { t ->
+                            t.note?.contains(q, ignoreCase = true) == true ||
+                                t.category.contains(q, ignoreCase = true) ||
+                                "%.2f".format(t.amount).contains(q)
+                        }
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            if (q.isEmpty()) {
+                                item {
+                                    Text(
+                                        "输入备注、分类或金额",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
+                                    )
+                                }
+                            } else if (results.isEmpty()) {
+                                item {
+                                    Text(
+                                        "没有匹配的账单",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
+                                    )
+                                }
+                            } else {
+                                item(key = "results") {
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        cornerRadius = 16.dp,
+                                        insideMargin = PaddingValues(0.dp),
+                                        colors = CardDefaults.defaultColors(
+                                            color = MiuixTheme.colorScheme.surfaceContainer,
+                                        ),
+                                    ) {
+                                        Column {
+                                            results.forEach { t ->
+                                                TransactionRow(
+                                                    t = t,
+                                                    onClick = {
+                                                        searchOpen = false
+                                                        pendingEditTxnId = t.id
+                                                        switchTo(0)
+                                                    },
+                                                    onLongPress = {},
+                                                    selected = false,
+                                                    showCheckbox = false,
+                                                    onToggleSelect = {},
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
                     AddTransactionDialog(
                         show = showAddTransaction,
+                        backdrop = homeBackdrop,
                         onDismiss = { showAddTransaction = false },
                         onAdd = {
                             viewModel.addTransaction(it)
-                            // 记住这次选的账户，下次新建默认用它
-                            it.accountId?.let { id ->
-                                prefs.edit().putString(LAST_ACCOUNT_KEY, id).apply()
-                            }
                             showAddTransaction = false
                         },
-                        accounts = accounts,
-                        defaultAccountId = prefs.getString(LAST_ACCOUNT_KEY, null),
-                    )
-                    AccountEditDialog(
-                        show = showAccountDialog,
-                        editing = accountEditing,
-                        onDismiss = { showAccountDialog = false },
-                        onSave = { acc -> scope.launch { viewModel.saveAccount(acc) } },
                     )
                     }
                 }
@@ -396,22 +391,6 @@ fun MainScreen(
         }
         entry<ScreenPermissionCheck> {
             PermissionCheckPage(onBack = popPermissionCheck)
-        }
-        entry<ScreenSettings> {
-            SettingsPage(
-                onAboutClick = { backStack.add(ScreenAbout) },
-                onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
-                onThemeChange = onThemeChange,
-                onAccentColorChange = { accent ->
-                    genPrefs.edit().putString("accent_color", accent).apply()
-                    (context as? android.app.Activity)?.recreate()
-                },
-                onBack = popSettings,
-                refreshKey = 0,
-                islandMode = islandMode,
-                onIslandModeChange = onIslandModeChange,
-                onNotifySettingsClick = { backStack.add(ScreenNotifySettings) },
-            )
         }
         entry<ScreenNotifySettings> {
             NotifySettingsPage(
@@ -430,54 +409,6 @@ private data class ActionSpec(
 
 /** 悬浮底栏高度：药丸与右侧圆形「+」按钮共用，保证两者完全等高。 */
 private val FloatBarHeight = 52.dp
-
-/**
- * 首页底部悬浮栏：左侧是 tab 药丸（沿用 Miuix 的 FloatingNavigationBarItem），
- * 右侧是独立的圆形「记一笔」按钮，与药丸等高、留 12dp 间距。
- *
- * 之所以不用 Miuix 的 FloatingNavigationBar：它内部是 fillMaxWidth 的 Column，
- * 药丸宽度由内容自适应且整体占满一行，无法在它右侧再挂一个兄弟元素，
- * 因此这里按同样的视觉规则（squircle 背景、投影、模糊、底部安全区）重写了一层外壳。
- */
-@Composable
-private fun HomeBottomBar(
-    modifier: Modifier = Modifier,
-    color: Color,
-    onAddClick: () -> Unit,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val cornerRadius = FloatingToolbarDefaults.CornerRadius
-    val shape = RoundedCornerShape(cornerRadius)
-    val navBottom = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-        .asPaddingValues().calculateBottomPadding()
-    // 与 Miuix 一致的悬浮高度：有导航栏时 26dp + 导航栏，否则 36dp
-    val bottomPadding = if (navBottom > 0.dp) 26.dp + navBottom else 36.dp
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = bottomPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-    ) {
-        Row(
-            modifier = Modifier
-                .height(FloatBarHeight)
-                .dropShadow(
-                    shape = shape,
-                    shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = 0.2f),
-                )
-                .squircleBackground(color = color, cornerRadius = cornerRadius)
-                .then(modifier)
-                .padding(horizontal = FloatingNavigationBarDefaults.HorizontalPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FloatingNavigationBarDefaults.ItemSpacing),
-            content = content,
-        )
-        // 「+」常驻：不随 tab 切换增删，避免底栏整体宽度变化导致位置跳动
-        AddCircleButton(onClick = onAddClick)
-    }
-}
 
 /** 底栏右侧的圆形「记一笔」按钮，直径与底栏高度一致。 */
 @Composable
@@ -514,61 +445,19 @@ private fun AddCircleButton(onClick: () -> Unit) {
 @Composable
 private fun ActionBar(
     homeBackdrop: Backdrop,
-    blurActive: Boolean,
     items: List<ActionSpec>,
 ) {
-    val floatingBarColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
-    val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
-    val isDark = isSystemInDarkTheme()
-    val floatingHighlight = remember(isDark) {
-        if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
-    }
-    FloatingNavigationBar(
-        modifier = if (blurActive) {
-            Modifier.textureBlur(
-                backdrop = homeBackdrop,
-                shape = floatingBarShape,
-                blurRadius = 25f,
-                colors = BlurDefaults.blurColors(
-                    blendColors = listOf(
-                        BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f))
-                    )
-                ),
-                highlight = floatingHighlight,
-            )
-        } else {
-            Modifier
-        },
-        color = floatingBarColor,
-    ) {
-        // 直接用 Miuix 的 item：它自带按压反馈、禁用态配色与图标/文字排版，
-        // 之前那套手绘的 Column+Icon+Text 属于"另写一套"，观感和导航栏不一致。
-        items.forEach { spec ->
-            FloatingNavigationBarItem(
-                // 这里借用 selected 表达"是否可用"：FloatingNavigationBarItem 对未选中项
-                // 会乘 0.4 的透明（UnselectedAlpha），传死 false 会让"删除"这种可用操作也变灰。
-                // 可用 → 正常前景色；不可用 → 40% 透明，正好是"灰掉"的观感。
-                selected = spec.enabled,
-                onClick = spec.onClick,
-                icon = spec.icon,
-                label = spec.label,
-                enabled = spec.enabled,
-            )
-        }
-    }
+    // 多选态同样用 OS4 玻璃导航栏，但把指示器涂透明：
+    // "取消 / 删除"是动作不是目的地，没有"当前选中项"这回事。
+    // selectedIndex 传 -1（组件内部会 coerce 到 0），点击仍按 index 回调。
+    GlassNavigationBar(
+        items = items.map { GlassNavigationItem(icon = it.icon, label = it.label) },
+        selectedIndex = -1,
+        onSelect = { index -> items.getOrNull(index)?.takeIf { it.enabled }?.onClick?.invoke() },
+        backdrop = homeBackdrop,
+        modifier = Modifier.padding(horizontal = 24.dp),
+        indicatorColor = Color.Transparent,
+        indicatorPressedColor = Color.Transparent,
+    )
 }
 
-/**
- * 首页右上角"设置"入口按钮（齿轮图标），放进页面折叠顶栏的 actions 槽里。
- * 图标固定、不随标题折叠，点击直接跳转设置页。
- */
-@Composable
-internal fun HomeTopActions(onSettingsClick: () -> Unit) {
-    IconButton(onClick = onSettingsClick) {
-        Icon(
-            imageVector = MiuixIcons.Settings,
-            contentDescription = "设置",
-            tint = MiuixTheme.colorScheme.onBackground,
-        )
-    }
-}

@@ -42,10 +42,7 @@ object NotifIngest {
             try {
                 val payload = "来源应用: $appName\n通知内容:\n$text"
                 val data = RecognitionPipeline.recognizeText(context, payload)
-                val db = AppDatabase.getInstance(context)
-                val tDao = db.transactionDao()
-                // 通知来源本身就是最强线索：来源应用名 + 正文（正文里常含"支付宝"等品牌名）
-                val accounts = db.accountDao().getAllList()
+                val tDao = AppDatabase.getInstance(context).transactionDao()
 
                 // 跨 App 去重：支付宝与银行 App 会为同一笔消费各弹一次通知，各识别出一笔。
                 // 判据是「同方向 + 金额相同 + 时间窗内」，且同一批里也互相比一次。
@@ -58,13 +55,7 @@ object NotifIngest {
                         fresh.add(t)
                     }
                 }
-                fresh.forEach { t ->
-                    val withAccount = com.zhaoyi.maji.data.AccountResolver.attach(accounts, t, appName, text)
-                    if (withAccount.accountId != null) {
-                        AppLog.i("NOTIFY", "按来源归入账户：$appName -> ${withAccount.accountId}")
-                    }
-                    tDao.insert(withAccount)
-                }
+                fresh.forEach { tDao.insert(it) }
 
                 if (fresh.isEmpty()) {
                     AppLog.i("NOTIFY", "识别 ${data.transactions.size} 笔，全部判定为重复，未入库")

@@ -149,17 +149,14 @@ class ScreenCaptureService : Service() {
         try {
             AppLog.i("识别", "开始在线识别，图片大小=${bitmap.width}x${bitmap.height}")
             val data = RecognitionPipeline.recognize(applicationContext, bitmap.toUploadJpeg())
-            val db = com.zhaoyi.maji.data.AppDatabase.getInstance(applicationContext)
-            val txnDao = db.transactionDao()
-            // 截图里若出现"支付宝/微信"等品牌（模型会放进 brandName，进而进 note），就归到同名账户
-            val accounts = db.accountDao().getAllList()
+            val txnDao = com.zhaoyi.maji.data.AppDatabase.getInstance(applicationContext).transactionDao()
 
             // 收掉「识别中」进度通知
             IslandController.dismissProgress(applicationContext)
 
             // 记账 → 普通通知（支持多笔）
             data.transactions.forEach { txn ->
-                txnDao.insert(com.zhaoyi.maji.data.AccountResolver.attach(accounts, txn))
+                txnDao.insert(txn)
             }
             if (data.transactions.isNotEmpty()) {
                 val n = data.transactions.size

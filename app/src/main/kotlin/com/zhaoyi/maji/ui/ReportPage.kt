@@ -52,8 +52,27 @@ import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.window.WindowDialog
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import androidx.compose.ui.graphics.luminance
+import top.yukonga.miuix.kmp.material.GlassColorBlendMode
+import top.yukonga.miuix.kmp.material.GlassColorLayer
+import top.yukonga.miuix.kmp.material.GlassMaterial
+import top.yukonga.miuix.kmp.material.GlassMaterials
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.BlendMode
+import top.yukonga.miuix.kmp.material.EdgeLightSource
+import top.yukonga.miuix.kmp.material.EdgePeak
+import top.yukonga.miuix.kmp.material.EdgeStroke
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRowDefaults
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
@@ -70,7 +89,6 @@ enum class ReportPeriod { WEEK, MONTH, YEAR }
 fun ReportPage(
     viewModel: MainViewModel,
     bottomPadding: androidx.compose.ui.unit.Dp = 72.dp,
-    onSettingsClick: () -> Unit = {},
     enableBlur: Boolean = true,
     blurStyle: String = "progressive",
 ) {
@@ -87,6 +105,8 @@ fun ReportPage(
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
         rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
     } else null
+    // 分段栏要求非空 Backdrop：关闭模糊时用一个只含底色的采样源兜底
+    val tabBackdrop = backdrop ?: rememberLayerBackdrop { drawRect(surfaceColor) }
     val blurActive = backdrop != null
     val hazeState = rememberHazeState()
     val useProgressive = blurStyle == "progressive" && blurActive
@@ -117,21 +137,57 @@ fun ReportPage(
 
     Scaffold(
         topBar = {
-            BlurTopBar(backdrop, blurActive, useProgressive, hazeState) {
-                CollapseTopBar(
-                    title = "报表",
-                    scrollBehavior = scrollBehavior,
-                    actions = { HomeTopActions(onSettingsClick) },
-                    barColor = barColor
-                )
-            }
+            // 玻璃导航栏放在顶栏的 bottomContent 里，这是 Miuix 官方的组合方式：
+            // 它们会继承顶栏的 underlay 材质，浅色模式下也有正常的玻璃面与轮廓，
+            // 不需要任何自定义材质/描边。
+            GlassTopAppBar(
+                title = "报表",
+                largeTitle = "报表",
+                scrollBehavior = scrollBehavior,
+                backdrop = backdrop,
+                // 渐进模糊：与设置里的「模糊样式=渐进」联动，官方由顶栏自己处理采样
+                progressiveBlur = useProgressive,
+                bottomContent = {
+                    Column {
+                        GlassSegmentedTabRow(
+                            tabs = listOf("周报", "月报", "年报"),
+                            selectedIndex = when (period) {
+                                ReportPeriod.WEEK -> 0
+                                ReportPeriod.MONTH -> 1
+                                ReportPeriod.YEAR -> 2
+                            },
+                            onSelect = { idx ->
+                                period = when (idx) {
+                                    0 -> ReportPeriod.WEEK
+                                    1 -> ReportPeriod.MONTH
+                                    else -> ReportPeriod.YEAR
+                                }
+                                offset = 0
+                            },
+                            backdrop = tabBackdrop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                        GlassSegmentedTabRow(
+                            tabs = listOf("支出", "收入"),
+                            selectedIndex = if (mode == TransactionType.EXPENSE) 0 else 1,
+                            onSelect = { idx ->
+                                mode = if (idx == 0) TransactionType.EXPENSE else TransactionType.INCOME
+                            },
+                            backdrop = tabBackdrop,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                },
+            )
         }
     ) { innerPadding ->
         BlurContentBox(backdrop, useProgressive, hazeState) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     top = innerPadding.calculateTopPadding(),
@@ -142,28 +198,14 @@ fun ReportPage(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    PeriodTabs(
-                        selected = period,
-                        onSelect = { period = it; offset = 0 }
-                    )
-                }
-
-                item {
-                    DateNavigator(
-                        label = dateLabel,
-                        onPrev = { offset-- },
-                        onNext = { offset++ },
-                        onPick = { showDatePicker = true }
-                    )
-                }
-
-                item {
-                    ModeToggle(
-                        selected = mode,
-                        onSelect = { mode = it }
-                    )
-                }
+                    item {
+                        DateNavigator(
+                            label = dateLabel,
+                            onPrev = { offset-- },
+                            onNext = { offset++ },
+                            onPick = { showDatePicker = true }
+                        )
+                    }
 
                 item {
                     SummaryGrid(
@@ -221,6 +263,7 @@ fun ReportPage(
 
     ReportDatePicker(
         show = showDatePicker,
+        backdrop = backdrop,
         initial = Calendar.getInstance().apply { timeInMillis = range.start },
         onDismissRequest = { showDatePicker = false },
         onConfirm = { y, m, d ->
@@ -235,32 +278,8 @@ fun ReportPage(
     )
 }
 
-@Composable
-private fun PeriodTabs(
-    selected: ReportPeriod,
-    onSelect: (ReportPeriod) -> Unit
-) {
-    val tabs = listOf("周报", "月报", "年报")
-    val index = when (selected) {
-        ReportPeriod.WEEK -> 0
-        ReportPeriod.MONTH -> 1
-        ReportPeriod.YEAR -> 2
-    }
-    TabRow(
-        tabs = tabs,
-        selectedTabIndex = index,
-        onTabSelected = { idx ->
-            onSelect(
-                when (idx) {
-                    0 -> ReportPeriod.WEEK
-                    1 -> ReportPeriod.MONTH
-                    else -> ReportPeriod.YEAR
-                }
-            )
-        },
-        modifier = Modifier.fillMaxWidth()
-    )
-}
+
+
 
 @Composable
 private fun DateNavigator(
@@ -331,6 +350,7 @@ private fun Modifier.rotate(degrees: Float): Modifier {
 @Composable
 private fun ReportDatePicker(
     show: Boolean,
+    backdrop: Backdrop?,
     initial: Calendar,
     onDismissRequest: () -> Unit,
     onConfirm: (year: Int, month: Int, day: Int) -> Unit
@@ -379,8 +399,9 @@ private fun ReportDatePicker(
         "${liveYear}年${liveMonth}月${safeDay}日 周$wk"
     }
 
-    WindowDialog(
+    GlassDialog(
         show = show,
+        backdrop = backdrop,
         title = "选择日期",
         onDismissRequest = onDismissRequest,
         onDismissFinished = {}
@@ -485,21 +506,6 @@ private fun Calendar.weekStartMonday(): Calendar {
     return c
 }
 
-@Composable
-private fun ModeToggle(
-    selected: TransactionType,
-    onSelect: (TransactionType) -> Unit
-) {
-    TabRow(
-        tabs = listOf("支出", "收入"),
-        selectedTabIndex = if (selected == TransactionType.EXPENSE) 0 else 1,
-        onTabSelected = { idx ->
-            onSelect(if (idx == 0) TransactionType.EXPENSE else TransactionType.INCOME)
-        },
-        height = 36.dp,
-        contentAlignment = Alignment.Center,
-    )
-}
 
 @Composable
 private fun SummaryGrid(

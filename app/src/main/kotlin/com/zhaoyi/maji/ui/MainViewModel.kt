@@ -5,7 +5,6 @@ import android.net.Uri
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.zhaoyi.maji.data.Account
 import com.zhaoyi.maji.data.AppDatabase
 import com.zhaoyi.maji.data.Transaction
 import kotlinx.coroutines.Dispatchers
@@ -19,40 +18,11 @@ import java.nio.charset.StandardCharsets
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val tDao = AppDatabase.getInstance(application).transactionDao()
-    private val aDao = AppDatabase.getInstance(application).accountDao()
 
     // ---- 记账 ----
     val transactions: StateFlow<List<Transaction>> = tDao.getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 可选账户（归档的不出现）。记账面板与后续统计维度都用它。 */
-    val accounts: StateFlow<List<Account>> = aDao.getAll()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    /** 含已归档账户，仅用于把流水的归属认全（账户页的"无账户"汇总要用）。 */
-    val allAccounts: StateFlow<List<Account>> = aDao.getAllIncludingArchived()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    suspend fun saveAccount(account: Account) {
-        withContext(Dispatchers.IO) { aDao.upsert(account) }
-    }
-
-    /**
-     * 删除账户：有流水就归档（历史与统计仍保留），没流水才真删。
-     * 直接删会让已有流水的 accountId 指向不存在的账户，统计时变成"未知账户"。
-     */
-    suspend fun removeAccount(account: Account) = removeAccounts(listOf(account))
-
-    /** 批量删除：有流水的一律归档，没流水的才真删（避免流水指向不存在的账户）。 */
-    suspend fun removeAccounts(list: List<Account>) {
-        if (list.isEmpty()) return
-        withContext(Dispatchers.IO) {
-            list.forEach { a ->
-                if (aDao.countTransactions(a.id) > 0) aDao.upsert(a.copy(archived = true))
-                else aDao.deleteById(a.id)
-            }
-        }
-    }
 
     fun addTransaction(t: Transaction) {
         viewModelScope.launch(Dispatchers.IO) { tDao.insert(t) }
@@ -63,23 +33,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * 工具必须拿到确定结果再回话，否则模型会先声称"已记好"，而数据还没进库。
      */
     suspend fun insertNow(t: Transaction) {
-        withContext(Dispatchers.IO) {
-            tDao.insert(t)
-        }
+        withContext(Dispatchers.IO) { tDao.insert(t) }
     }
 
     /** 等待真正落库完成的修改。供「问问」的 update_txn 工具使用，理由同 [insertNow]。 */
     suspend fun updateNow(t: Transaction) {
-        withContext(Dispatchers.IO) {
-            tDao.update(t)
-        }
+        withContext(Dispatchers.IO) { tDao.update(t) }
     }
 
     /** 等待真正落库完成的删除。供「问问」的 delete_txn 工具使用，理由同 [insertNow]。 */
     suspend fun deleteNow(id: String) {
-        withContext(Dispatchers.IO) {
-            tDao.deleteByIds(listOf(id))
-        }
+        withContext(Dispatchers.IO) { tDao.deleteByIds(listOf(id)) }
     }
 
     fun updateTransaction(t: Transaction) {

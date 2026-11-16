@@ -68,11 +68,12 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -87,6 +88,10 @@ fun SettingsPage(
     onAccentColorChange: (String) -> Unit = {},
     refreshKey: Int = 0,
     onBack: () -> Unit = {},
+    /** 作为底栏一级页面时不显示返回键；从二级路由进入时才显示 */
+    showBack: Boolean = true,
+    /** 底栏高度避让：作为底栏一级页面时必须传，否则最后几项会被悬浮栏压住 */
+    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
     islandMode: String = "xiaomi",
     onIslandModeChange: (String) -> Unit = {},
     onNotifySettingsClick: () -> Unit = {}
@@ -179,8 +184,14 @@ fun SettingsPage(
                     scrollBehavior = scrollBehavior,
                     barColor = barColor,
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(MiuixIcons.ChevronBackward, contentDescription = "返回")
+                        if (showBack) {
+                            GlassTopIconButton(
+                                onClick = onBack,
+                                backdrop = backdrop,
+                                scrolled = listState.canScrollBackward,
+                            ) {
+                                Icon(MiuixIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
                     },
                 )
@@ -198,7 +209,7 @@ fun SettingsPage(
                 start = 12.dp,
                 end = 12.dp,
                 top = innerPadding.calculateTopPadding() + 12.dp,
-                bottom = innerPadding.calculateBottomPadding() + 16.dp
+                bottom = innerPadding.calculateBottomPadding() + bottomPadding + 16.dp
             )
         ) {
             // ---- 识别与模型：大模型配置是上游，通认识别与权限检查是它的运行前提 ----
@@ -216,9 +227,10 @@ fun SettingsPage(
                         "openai" -> if (hasOpenAi) "OpenAI 兼容 · 已配置" else "OpenAI 兼容"
                         else -> if (hasMimoSession) "小米 MiMo · 已登录" else "小米 MiMo"
                     }
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "大模型配置",
                         summary = backendSummary,
+                        backdrop = backdrop,
                         items = backendItems,
                         selectedIndex = backendIdx,
                         onSelectedIndexChange = { index ->
@@ -257,11 +269,14 @@ fun SettingsPage(
             item(key = "data") {
                 SmallTitle("记账数据")
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    WindowDropdownPreference(
+                    // 纯动作菜单：selectedIndex 固定 0 且不显示当前值，选完立刻触发导入
+                    GlassDropdownPreference(
                         title = "导入账单",
                         summary = "从支付宝 / 微信 / 通用CSV 导入",
                         items = listOf("支付宝账单", "微信账单", "通用CSV"),
-                        selectedIndex = billImportIndex,
+                        selectedIndex = 0,
+                        showValue = false,
+                        backdrop = backdrop,
                         onSelectedIndexChange = { index ->
                             when (index) {
                                 0 -> pendingPlatform = BillPlatform.ALIPAY
@@ -269,8 +284,7 @@ fun SettingsPage(
                                 2 -> pendingPlatform = BillPlatform.GENERIC
                                 else -> {}
                             }
-                            if (index in 0..2) billLauncher.launch("*/*")
-                            billImportIndex = -1
+                            billLauncher.launch("*/*")
                         },
                     )
                     ArrowPreference(
@@ -285,24 +299,29 @@ fun SettingsPage(
             item(key = "appearance") {
                 SmallTitle("外观与交互")
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    WindowDropdownPreference(
-                        items = themeItems, selectedIndex = themeIdx, title = "主题",
-                        onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) }
+                    GlassDropdownPreference(
+                        title = "主题",
+                        items = themeItems,
+                        selectedIndex = themeIdx,
+                        backdrop = backdrop,
+                        onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) },
                     )
-                    IconValueSpinnerPreference(
+                    GlassDropdownPreference(
                         title = "主题色",
                         summary = "选择应用主题色",
-                        items = accentSpinnerItems,
+                        items = accentLabels,
                         selectedIndex = accentIdx,
+                        backdrop = backdrop,
                         onSelectedIndexChange = { onAccentColorChange(accentKeys[it]) },
                     )
                     val islandItems = listOf("小米超级岛", "Live Update (Android 16)")
                     val islandKeys = listOf("xiaomi", "live_update")
                     val islandIdx = islandKeys.indexOf(islandMode).coerceAtLeast(0)
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "岛样式",
                         items = islandItems,
                         selectedIndex = islandIdx,
+                        backdrop = backdrop,
                         onSelectedIndexChange = { onIslandModeChange(islandKeys[it]) },
                     )
                     var hideFromRecents by remember {
@@ -341,8 +360,9 @@ fun SettingsPage(
     } // close Scaffold content
 
         // OpenAI 兼容 配置弹窗
-        WindowDialog(
+        GlassDialog(
             show = showApiConfig,
+            backdrop = backdrop,
             title = "OpenAI 兼容配置",
             summary = "配置大模型 API Key 和地址",
             onDismissRequest = { showApiConfig = false },
@@ -402,8 +422,9 @@ fun SettingsPage(
         )
 
     // MiMo 登录弹窗
-    WindowDialog(
+    GlassDialog(
         show = showMimoLogin,
+        backdrop = backdrop,
             title = "小米账号登录 MiMo",
             summary = "使用小米账号密码登录，换取 MiMo 模型的 serviceToken",
             onDismissRequest = { showMimoLogin = false; mimoClient.reset() },

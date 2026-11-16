@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -37,13 +38,15 @@ import com.zhaoyi.maji.data.Transaction
 import com.zhaoyi.maji.data.TransactionType
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Search
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
@@ -64,12 +67,12 @@ fun LedgerPage(
     onExitMultiSelect: () -> Unit = {},
     pendingEditTxnId: String? = null,
     onConsumePendingEdit: () -> Unit = {},
+    searchExpanded: Boolean = false,
+    onSearchClick: () -> Unit = {},
     enableBlur: Boolean = true,
     blurStyle: String = "progressive"
 ) {
     val transactions by viewModel.transactions.collectAsState()
-    val accounts by viewModel.accounts.collectAsState()
-    val accountNames = remember(accounts) { accounts.associate { it.id to it.name } }
     var editingTx by remember { mutableStateOf<Transaction?>(null) }
     var showEditTx by remember { mutableStateOf(false) }
 
@@ -117,20 +120,44 @@ fun LedgerPage(
     val hazeState = rememberHazeState()
     val useProgressive = blurStyle == "progressive" && blurActive
     val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
+    // 顶栏在搜索态淡出，与 MainScreen 的覆盖层共享同一个 expanded 状态
+    val topBarAlpha = rememberGlassSearchBarAlpha(searchExpanded)
 
     Scaffold(
         topBar = {
-            BlurTopBar(backdrop, blurActive, useProgressive, hazeState) {
+            BlurTopBar(
+                backdrop = backdrop,
+                blurActive = blurActive,
+                useProgressive = useProgressive,
+                hazeState = hazeState,
+                modifier = Modifier.glassSearchBarTransition(searchExpanded) { topBarAlpha.value },
+            ) {
                 CollapseTopBar(
                     title = "记账",
                     scrollBehavior = scrollBehavior,
-                    actions = { HomeTopActions(onSettingsClick) },
+                    actions = {
+                        if (!searchExpanded) {
+                            GlassTopIconButton(
+                                onClick = onSearchClick,
+                                backdrop = backdrop,
+                                scrolled = listState.canScrollBackward,
+                            ) {
+                                Icon(MiuixIcons.Search, contentDescription = "搜索")
+                            }
+                        }
+                    },
                     barColor = barColor
                 )
             }
         }
     ) { innerPadding ->
-        BlurContentBox(backdrop, useProgressive, hazeState) {
+        // 进入搜索时整页内容一起淡出，与顶栏、搜索框共用同一条 150ms 曲线
+        BlurContentBox(
+            backdrop = backdrop,
+            useProgressive = useProgressive,
+            hazeState = hazeState,
+            modifier = Modifier.graphicsLayer { alpha = topBarAlpha.value },
+        ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -169,7 +196,6 @@ fun LedgerPage(
                                 dayIncome = list.filter { it.type == TransactionType.INCOME }.sumOf { it.amount },
                                 dayExpense = list.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount },
                                 list = list,
-                                accountNames = accountNames,
                                 multiSelect = multiSelect,
                                 selectedIds = selectedIds,
                                 onEnterMultiSelect = onEnterMultiSelect,
@@ -180,10 +206,9 @@ fun LedgerPage(
                 }
             }
         }
-    }
-
     AddTransactionDialog(
         show = showEditTx,
+        backdrop = backdrop,
         editing = editingTx,
         onDismiss = { showEditTx = false },
         onDismissFinished = { editingTx = null },
@@ -192,8 +217,9 @@ fun LedgerPage(
             else viewModel.addTransaction(updated)
             showEditTx = false
         },
-        accounts = accounts,
     )
+    }
+
 }
 
 @Composable
@@ -238,7 +264,6 @@ private fun DayCard(
     dayIncome: Double,
     dayExpense: Double,
     list: List<Transaction>,
-    accountNames: Map<String, String>,
     multiSelect: Boolean,
     selectedIds: androidx.compose.runtime.snapshots.SnapshotStateList<String>,
     onEnterMultiSelect: (String) -> Unit,
@@ -284,7 +309,6 @@ private fun DayCard(
                     }
                 },
                 onLongPress = { if (!multiSelect) onEnterMultiSelect(t.id) },
-                accountName = t.accountId?.let { accountNames[it] },
                 selected = t.id in selectedIds,
                 showCheckbox = multiSelect,
                 onToggleSelect = {
@@ -298,9 +322,8 @@ private fun DayCard(
 }
 
 @Composable
-private fun TransactionRow(
+internal fun TransactionRow(
     t: Transaction,
-    accountName: String?,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
     selected: Boolean,
@@ -335,14 +358,9 @@ private fun TransactionRow(
         Column(Modifier.weight(1f)) {
             Text(t.category, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onBackground)
             Spacer(Modifier.height(2.dp))
-            // 副标题：时间 · 账户 · 备注。账户一律显示（没指定就写"无账户"），
-            // 这样"哪些流水还没归属"在列表里一眼可见，不用特地去账户页对账。
-            val sub = buildList {
-                add(timeFmt.format(Date(t.date)))
-                add(accountName ?: "无账户")
-                t.note?.takeIf { it.isNotBlank() }?.let { add(it) }
-            }.joinToString(" · ")
-            Text(sub, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            val sub = if (t.note.isNullOrBlank()) t.category else t.note
+            val subText = "${timeFmt.format(Date(t.date))} | $sub"
+            Text(subText, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
         val sign = if (isIncome) "+" else "-"
         val color = if (isIncome) Color(0xFF43A047) else Color(0xFFE53935)

@@ -370,15 +370,27 @@ object BillImporters {
 
     // ---------------------------------------------------------------- 分类映射
 
+    // 顺序有讲究：越具体的类目越靠前，循环命中第一个就返回。
     private val EXPENSE_KEYWORDS = listOf(
         Pair(listOf("餐饮", "美食", "食品", "饭", "吃", "蜜雪", "瑞幸", "麦当劳", "肯德基", "超市", "便利店", "糖水", "螺蛳粉", "面条", "包子"), "餐饮"),
-        Pair(listOf("交通", "地铁", "公交", "滴滴", "单车", "打车", "铁路", "机票", "火车", "加油", "出行", "青桔", "岭南通", "高德", "加油卡"), "交通"),
-        Pair(listOf("购物", "淘宝", "京东", "商城", "服饰", "日用", "京邦达", "快递", "拼多多", "唯品会"), "购物"),
-        Pair(listOf("居家", "物业", "房租", "水电", "家居", "宿舍", "电费", "电表", "燃气", "物业费的"), "居家"),
+        Pair(listOf("还款", "信用卡还款", "花呗还款", "借呗"), "还款"),
+        Pair(listOf("服饰", "服装", "衣", "鞋", "裤", "袜", "优衣库", "耐克", "阿迪"), "服饰"),
+        Pair(listOf("水电", "电费", "水费", "燃气", "国家电网", "物业费的"), "水电"),
+        Pair(listOf("旅行", "旅游", "酒店", "民宿", "景区", "门票", "携程", "飞猪", "机票"), "旅行"),
+        Pair(listOf("交通", "地铁", "公交", "滴滴", "单车", "打车", "铁路", "火车", "加油", "出行", "青桔", "岭南通", "高德", "加油卡"), "交通"),
+        Pair(listOf("教育", "学费", "培训", "课程", "书店", "教材", "学校", "考试", "网课"), "教育"),
+        Pair(listOf("运动", "健身", "瑜伽", "游泳", "跑步", "keep"), "运动"),
+        Pair(listOf("数码", "电脑", "耳机", "相机", "显示器", "键盘", "平板"), "数码"),
+        Pair(listOf("保险", "保费", "平安保险", "众安"), "保险"),
+        Pair(listOf("美容", "理发", "美发", "化妆", "护肤", "美甲"), "美容"),
+        Pair(listOf("宠物", "猫", "狗"), "宠物"),
+        Pair(listOf("母婴", "奶粉", "尿布", "纸尿裤"), "母婴"),
+        Pair(listOf("购物", "淘宝", "京东", "商城", "日用", "京邦达", "快递", "拼多多", "唯品会"), "购物"),
+        Pair(listOf("居家", "物业", "房租", "家居", "宿舍", "电表"), "居家"),
         Pair(listOf("医疗", "医院", "药店", "卫生", "健康", "诊所", "卫生院", "药房"), "医疗"),
         Pair(listOf("通讯", "话费", "手机", "宽带", "网费", "移动", "电信", "联通", "流量"), "通讯"),
         Pair(listOf("娱乐", "游戏", "视频", "音乐", "会员", "电影", "steam", "腾讯", "网易", "deepseek", "云", "订阅", "qq音乐", "b站", "爱奇艺"), "娱乐"),
-        Pair(listOf("转账", "还款", "借还", "aa", "随礼"), "转账"),
+        Pair(listOf("转账", "借还", "aa", "随礼"), "转账"),
     )
 
     private fun mapCategory(type: TransactionType, rawCat: String, note: String): String {
@@ -387,8 +399,14 @@ object BillImporters {
             when {
                 text.contains("红包") -> "红包"
                 text.contains("工资") || text.contains("薪酬") || text.contains("薪金") || text.contains("薪资") || text.contains("津贴") -> "工资"
-                text.contains("理财") || text.contains("收益") || text.contains("利息") || text.contains("基金") || text.contains("股息") -> "理财收益"
-                text.contains("转账") || text.contains("收款") || text.contains("退款") -> "转账收款"
+                text.contains("奖金") || text.contains("年终奖") || text.contains("绩效") -> "奖金"
+                text.contains("退款") || text.contains("退货") || text.contains("返现") -> "退款"
+                text.contains("报销") -> "报销"
+                text.contains("兼职") || text.contains("副业") || text.contains("外快") -> "兼职"
+                text.contains("分红") -> "分红"
+                text.contains("利息") -> "利息"
+                text.contains("理财") || text.contains("收益") || text.contains("基金") || text.contains("股息") -> "理财收益"
+                text.contains("转账") || text.contains("收款") -> "转账收款"
                 else -> "其他"
             }
         } else {
