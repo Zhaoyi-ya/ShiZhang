@@ -14,7 +14,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
-import top.yukonga.miuix.kmp.glass.glass
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.material.GlassColorBlendMode
+import top.yukonga.miuix.kmp.material.GlassColorLayer
+import top.yukonga.miuix.kmp.material.GlassMaterial
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassMaterials
@@ -44,40 +49,28 @@ internal fun GlassTopIconButton(
         targetValue = if (scrolled) 1f else 0f,
         label = "glassTopButtonAlpha",
     )
-    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val size = GlassTopAppBarDefaults.ButtonSize
     Box(
         modifier = Modifier.size(size),
         contentAlignment = Alignment.Center,
     ) {
-        // 只有玻璃背景跟着滚动淡入淡出；图标始终可见，否则顶部就成了"按钮消失"
+        // 背景层直接用官方 GlassIconButton：自己拼 Modifier.glass 时，
+        // 在这套页面环境下材质渲染不出可见的面（试过 puredThinGlass / SrcOver 都不行），
+        // 官方组件内部有完整的材质与描边处理。
+        // onClick 传空，只借它画背景；淡入淡出由外层 alpha 控制。
         Box(
             modifier = Modifier
-            .matchParentSize()
-            .graphicsLayer { alpha = surfaceAlpha }
-            .clip(CircleShape)
-            .then(
-                if (backdrop != null) {
-                    // 参数固定（alpha 恒为 1）：glass 内部按 remember 缓存渲染管线，
-                    // 每帧传变化的 alpha 会让它反复重建，实测会出现"下滑也不出背景"。
-                    Modifier.glass(
-                        backdrop = backdrop,
-                        shape = GlassShape(size / 2),
-                        style = GlassDefaults.Style,
-                        alpha = 1f,
-                        material = GlassMaterials.puredThinGlass(isDark),
-                        stroke = GlassEdgeStrokes.forTheme(
-                            isDark = isDark,
-                            light = GlassEdgeStrokes.SmallLight,
-                            dark = GlassEdgeStrokes.SmallDark,
-                        ),
-                        shading = false,
-                    )
-                } else {
-                    Modifier
-                }
-            ),
-        )
+                .matchParentSize()
+                .graphicsLayer { alpha = surfaceAlpha },
+        ) {
+            if (backdrop != null) {
+                GlassIconButton(
+                    onClick = {},
+                    backdrop = backdrop,
+                    size = size,
+                ) {}
+            }
+        }
         Box(Modifier.clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             content()
         }

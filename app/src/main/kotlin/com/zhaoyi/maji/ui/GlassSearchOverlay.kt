@@ -36,10 +36,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
@@ -62,6 +64,17 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeDefaults
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.glass
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
+import top.yukonga.miuix.kmp.material.GlassMaterials
+import top.yukonga.miuix.kmp.material.GlassShape
+import androidx.compose.ui.graphics.luminance
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -110,6 +123,8 @@ internal fun GlassSearchOverlay(
     modifier: Modifier = Modifier,
     expanded: Boolean = false,
     label: String = "搜索",
+    hazeState: HazeState? = null,
+    backdrop: Backdrop? = null,
     content: @Composable ColumnScope.(String) -> Unit = {},
 ) {
     val transition = updateTransition(expanded, label = "glassSearch")
@@ -146,6 +161,7 @@ internal fun GlassSearchOverlay(
         onBackCompleted = onDismissRequest,
     )
     val colors = MiuixTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -164,16 +180,56 @@ internal fun GlassSearchOverlay(
                 .matchParentSize()
                 .clickable(interactionSource = null, indication = null) { keyboard?.hide() },
         )
-        Column(
+        // 内容层：从屏幕顶部铺满（顶部留白交给列表自己的 contentPadding），
+        // 这样滚动内容会从搜索框背后经过，hazeEffect 才采得到。
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = progress.value }
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .imePadding(),
+                .imePadding()
+                .then(if (hazeState != null) Modifier.hazeSource(state = hazeState) else Modifier),
+        ) {
+            // content 是 ColumnScope 扩展：包一层铺满的 Column，
+            // 列表自身用 contentPadding 让出顶部，绘制区域仍覆盖搜索框背后。
+            Column(Modifier.fillMaxSize()) {
+                content(query)
+            }
+        }
+
+        // 模糊带只盖状态栏那一条，不压在输入框上：
+        // 整层挂 hazeEffect 等于"玻璃 + 模糊"叠加两次，输入框会显得很闷。
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                // 搜索框的淡入淡出仍由 progress 控制（原来挂在 Column 上，
+                // 移出后必须补回来，否则进/出场没有透明度过渡）
+                .graphicsLayer { alpha = progress.value }
+                .then(
+                    if (hazeState != null) {
+                        Modifier.hazeEffect(
+                            state = hazeState,
+                            // 底色必须透明：铺色会盖住淡入淡出，也破坏玻璃观感
+                            style = HazeDefaults.style(
+                                backgroundColor = Color.Transparent,
+                                blurRadius = 12.dp,
+                            ),
+                        ) {
+                            progressive = HazeProgressive.verticalGradient(
+                                startIntensity = 1f,
+                                endIntensity = 0f,
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // 模糊层已经覆盖状态栏；这里只把搜索框本体推到安全区之下
+                    .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(horizontal = GlassTopAppBarDefaults.HorizontalPadding, vertical = 4.dp)
                     .graphicsLayer { translationY = -statusBarHeight * (1f - progress.value) },
             ) {
@@ -202,7 +258,9 @@ internal fun GlassSearchOverlay(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(colors.surfaceContainerHigh, CircleShape)
+                                .clip(CircleShape)
+                                .localFrost(hazeState)
+                                .background(colors.surfaceContainerHigh.copy(alpha = 0.38f), CircleShape)
                                 .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -257,7 +315,9 @@ internal fun GlassSearchOverlay(
                         enabled = expanded,
                         modifier = Modifier
                             .size(44.dp)
-                            .background(colors.surfaceContainerHigh, CircleShape),
+                            .clip(CircleShape)
+                            .localFrost(hazeState)
+                            .background(colors.surfaceContainerHigh.copy(alpha = 0.38f), CircleShape),
                     ) {
                         Icon(
                             MiuixIcons.Close,
@@ -268,7 +328,6 @@ internal fun GlassSearchOverlay(
                     }
                 }
             }
-            content(query)
         }
     }
 }

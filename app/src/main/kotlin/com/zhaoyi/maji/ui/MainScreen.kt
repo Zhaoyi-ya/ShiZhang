@@ -1,6 +1,9 @@
 package com.zhaoyi.maji.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -95,6 +98,8 @@ fun MainScreen(
     var showAddTransaction by remember { mutableStateOf(false) }
     // 搜索是整页覆盖层，状态放在首页顶层：放在 pager 子页里会跟着页面复用/焦点跑偏
     var searchOpen by remember { mutableStateOf(false) }
+    // 搜索覆盖层的独立 haze 采样源：它不在 pager 内，不能用页面的 hazeState
+    val searchHazeState = rememberHazeState()
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
     val prefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
@@ -203,7 +208,13 @@ fun MainScreen(
                 val blurActive = isRuntimeShaderSupported()
                 Scaffold(
                     bottomBar = {
+                        val bottomBarAlpha by animateFloatAsState(
+                            targetValue = if (searchOpen) 0f else 1f,
+                            animationSpec = tween(200),
+                            label = "homeBottomBarAlpha",
+                        )
                         AnimatedContent(
+                            modifier = Modifier.graphicsLayer { alpha = bottomBarAlpha },
                             targetState = if (ledgerMultiSelect) "ledger" else "tabs",
                             transitionSpec = {
                                 fadeIn(tween(280)) + slideInVertically(initialOffsetY = { it }) togetherWith
@@ -236,13 +247,13 @@ fun MainScreen(
                                         GlassNavigationItem(MiuixIcons.Glass.SettingsFill, label = "设置"),
                                     ),
                                     selectedIndex = selectedTab,
-                                    onSelect = { switchTo(it) },
+                                    onSelect = { if (!searchOpen) switchTo(it) },
                                     backdrop = homeBackdrop,
                                     // 官方示例用 24dp：不写 modifier 会撑满屏幕两边
                                     modifier = Modifier.padding(horizontal = 24.dp),
                                     trailingAction = {
                                         GlassIconButton(
-                                            onClick = { showAddTransaction = true },
+                                            onClick = { if (!searchOpen) showAddTransaction = true },
                                             backdrop = homeBackdrop,
                                             size = GlassNavigationBarDefaults.Height,
                                         ) {
@@ -262,7 +273,11 @@ fun MainScreen(
                     BackHandler(enabled = ledgerMultiSelect) {
                         ledgerMultiSelect = false; ledgerSelected.clear()
                     }
-                    HorizontalPager(state = pagerState) { page ->
+                    HorizontalPager(
+                        state = pagerState,
+                        // 搜索是叠加层：不禁用滑动的话可以在搜索态下切页，搜索页会盖到别的页上
+                        userScrollEnabled = !searchOpen,
+                    ) { page ->
                         when (page) {
                             0 -> LedgerPage(
                                 viewModel = viewModel,
@@ -288,6 +303,7 @@ fun MainScreen(
                             )
                             2 -> AskPage(
                                 transactions = transactions,
+                                isVisible = pagerState.currentPage == 2,
                                 onInsert = { viewModel.insertNow(it) },
                                 onUpdate = { viewModel.updateNow(it) },
                                 onDelete = { viewModel.deleteNow(it) },
@@ -310,10 +326,24 @@ fun MainScreen(
                         }
                     }
 
+
+
+                    AddTransactionDialog(
+                        show = showAddTransaction,
+                        backdrop = homeBackdrop,
+                        onDismiss = { showAddTransaction = false },
+                        onAdd = {
+                            viewModel.addTransaction(it)
+                            showAddTransaction = false
+                        },
+                    )
+                    }
                     GlassSearchOverlay(
                         expanded = searchOpen,
                         onDismissRequest = { searchOpen = false },
                         label = "搜索账单",
+                        hazeState = searchHazeState,
+                        backdrop = homeBackdrop,
                     ) { query ->
                         val q = query.trim()
                         val results = if (q.isEmpty()) emptyList() else transactions.filter { t ->
@@ -321,7 +351,15 @@ fun MainScreen(
                                 t.category.contains(q, ignoreCase = true) ||
                                 "%.2f".format(t.amount).contains(q)
                         }
-                        LazyColumn(Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                // 顶部让出状态栏 + 搜索框，底部让出悬浮底栏与 + 按钮
+                                top = 76.dp + WindowInsets.statusBars.asPaddingValues()
+                                    .calculateTopPadding(),
+                                bottom = 140.dp,
+                            ),
+                        ) {
                             if (q.isEmpty()) {
                                 item {
                                     Text(
@@ -343,48 +381,34 @@ fun MainScreen(
                                     )
                                 }
                             } else {
-                                item(key = "results") {
+                                // 按需加载：不能 forEach 一次性组合，几千条会直接卡住主线程
+                                items(results, key = { it.id }) { t ->
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                                        cornerRadius = 16.dp,
+                                            .padding(horizontal = 16.dp, vertical = 3.dp),
+                                        cornerRadius = 14.dp,
                                         insideMargin = PaddingValues(0.dp),
                                         colors = CardDefaults.defaultColors(
                                             color = MiuixTheme.colorScheme.surfaceContainer,
                                         ),
                                     ) {
-                                        Column {
-                                            results.forEach { t ->
-                                                TransactionRow(
-                                                    t = t,
-                                                    onClick = {
-                                                        searchOpen = false
-                                                        pendingEditTxnId = t.id
-                                                        switchTo(0)
-                                                    },
-                                                    onLongPress = {},
-                                                    selected = false,
-                                                    showCheckbox = false,
-                                                    onToggleSelect = {},
-                                                )
-                                            }
-                                        }
+                                        TransactionRow(
+                                            t = t,
+                                            onClick = {
+                                                searchOpen = false
+                                                pendingEditTxnId = t.id
+                                                switchTo(0)
+                                            },
+                                            onLongPress = {},
+                                            selected = false,
+                                            showCheckbox = false,
+                                            onToggleSelect = {},
+                                        )
                                     }
                                 }
                             }
                         }
-                    }
-
-                    AddTransactionDialog(
-                        show = showAddTransaction,
-                        backdrop = homeBackdrop,
-                        onDismiss = { showAddTransaction = false },
-                        onAdd = {
-                            viewModel.addTransaction(it)
-                            showAddTransaction = false
-                        },
-                    )
                     }
                 }
         }

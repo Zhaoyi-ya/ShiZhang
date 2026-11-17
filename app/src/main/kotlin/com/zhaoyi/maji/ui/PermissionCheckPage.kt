@@ -53,6 +53,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -72,7 +74,12 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
     val barColor = if (blurOn) Color.Transparent else surface
+    // 渐进模糊：内容层 hazeSource 采样，顶栏 hazeEffect 从上到下递减
+    val hazeState = rememberHazeState()
     val scrollBehavior = MiuixScrollBehavior()
+    // TopAppBar 没有大标题，scrollBehavior.contentOffset 恒为 0；
+    // 「是否滚动过」必须以列表状态为准
+    val listState = rememberLazyListState()
 
     // 从系统设置返回后重新检测各项权限状态
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -101,42 +108,58 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
 
     Scaffold(
         topBar = {
-            Box(
-                modifier = if (blurOn) {
-                    Modifier.textureBlur(backdrop = backdrop, shape = RectangleShape, blurRadius = 25f)
-                } else {
-                    Modifier
-                },
+            BlurTopBar(
+                backdrop = backdrop,
+                blurActive = blurOn,
+                useProgressive = blurOn,
+                hazeState = hazeState,
             ) {
-                TopAppBar(
+                // 必须用带 largeTitle 的折叠顶栏：没有大标题就不会折叠，
+                // collapsedFraction 恒为 0，按钮背景永远不出现
+                CollapseTopBar(
                     title = "权限检查",
-                    color = barColor,
                     scrollBehavior = scrollBehavior,
+                    barColor = barColor,
                     navigationIcon = {
                         GlassTopIconButton(
                             onClick = onBack,
                             backdrop = backdrop,
-                            scrolled = scrollBehavior.state.contentOffset < 0f,
+                            // 与 Miuix 一致：只要标题栏开始折叠就给按钮加背景，
+                            // 与内容能否撑满一页无关
+                            scrolled = scrollBehavior.state.collapsedFraction > 0.01f,
                         ) { Icon(MiuixIcons.ChevronBackward, "返回") }
                     },
                 )
             }
         },
     ) { innerPadding ->
-        val lazyListState = rememberLazyListState()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (blurOn) Modifier.layerBackdrop(backdrop) else Modifier)
-                .padding(innerPadding),
+                .then(
+                    if (blurOn) {
+                        Modifier
+                            .layerBackdrop(backdrop)
+                            .hazeSource(hazeState)
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             LazyColumn(
-                state = lazyListState,
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
+                // 顶部留白交给 contentPadding：内容从 y=0 开始绘制，
+                // 才能经过顶栏背后被渐进模糊采样到
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = innerPadding.calculateTopPadding() + 12.dp,
+                    bottom = 24.dp,
+                ),
             ) {
                 item {
                     SmallTitle("权限与后台")

@@ -49,6 +49,9 @@ fun LicensePage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val hazeState = rememberHazeState()
     val useProgressive = blurOn
     val scrollBehavior = MiuixScrollBehavior()
+    // 与通知识别一致：TopAppBar 没有大标题，scrollBehavior.contentOffset 恒为 0，
+    // 「是否滚动过」必须以列表状态为准
+    val listState = rememberLazyListState()
 
     val libraries by produceState<List<Library>?>(initialValue = null) {
         try {
@@ -64,15 +67,19 @@ fun LicensePage(onBack: () -> Unit, enableBlur: Boolean = true) {
     Scaffold(
         topBar = {
             BlurTopBar(backdrop, blurOn, useProgressive, hazeState) {
-                TopAppBar(
+                // 必须用带 largeTitle 的折叠顶栏：没有大标题就不会折叠，
+                // collapsedFraction 恒为 0，按钮背景永远不出现
+                CollapseTopBar(
                     title = "第三方开源许可",
-                    color = barColor,
                     scrollBehavior = scrollBehavior,
+                    barColor = barColor,
                     navigationIcon = {
                         GlassTopIconButton(
                             onClick = onBack,
                             backdrop = backdrop,
-                            scrolled = scrollBehavior.state.contentOffset < 0f,
+                            // 与 Miuix 一致：只要标题栏开始折叠就给按钮加背景，
+                            // 与内容能否撑满一页无关
+                            scrolled = scrollBehavior.state.collapsedFraction > 0.01f,
                         ) { Icon(MiuixIcons.ChevronBackward, "返回") }
                     },
                 )
@@ -80,7 +87,6 @@ fun LicensePage(onBack: () -> Unit, enableBlur: Boolean = true) {
         },
     ) { innerPadding ->
         val uriHandler = LocalUriHandler.current
-        val lazyListState = rememberLazyListState()
         BlurContentBox(
             backdrop = backdrop,
             useProgressive = useProgressive,
@@ -88,7 +94,7 @@ fun LicensePage(onBack: () -> Unit, enableBlur: Boolean = true) {
             modifier = Modifier.fillMaxSize(),
         ) {
                 LazyColumn(
-                    state = lazyListState,
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .overScrollVertical()

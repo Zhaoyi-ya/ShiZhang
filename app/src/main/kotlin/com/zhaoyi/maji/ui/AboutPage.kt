@@ -175,7 +175,8 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                         GlassTopIconButton(
                             onClick = onBack,
                             backdrop = backdrop,
-                            scrolled = scrollBehavior.state.contentOffset < 0f,
+                            // 二级页面内容不足以滚动，滚动判定恒为 false；这类页面顶栏本身是模糊条，恒显底
+                            scrolled = true,
                         ) { Icon(MiuixIcons.ChevronBackward, "返回") }
                     },
                 )

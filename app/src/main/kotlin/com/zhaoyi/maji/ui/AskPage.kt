@@ -27,6 +27,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import dev.chrisbanes.haze.HazeState
+import androidx.compose.ui.graphics.luminance
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.HazeDefaults
+import dev.chrisbanes.haze.HazeProgressive
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import top.yukonga.miuix.kmp.icon.extended.AddCircle
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +88,7 @@ fun AskPage(
     onUpdate: (suspend (Transaction) -> Unit)? = null,
     onDelete: (suspend (String) -> Unit)? = null,
     askViewModel: AskViewModel = viewModel(),
+    isVisible: Boolean = true,
 ) {
     val turns by askViewModel.turns.collectAsState()
     val loading by askViewModel.loading.collectAsState()
@@ -108,49 +121,108 @@ fun AskPage(
     val floatingBarBottom = if (navBarInset > 0.dp) 26.dp + navBarInset else 36.dp
     val barInset = floatingBarBottom + 52.dp + 12.dp
 
-    Column(
+    // 与主页一致：layerBackdrop 供 glass 采样，hazeState 供渐进模糊采样
+    val surfaceColor = MiuixTheme.colorScheme.surface
+    val blurOn = isRuntimeShaderSupported()
+    val backdrop = if (blurOn) {
+        rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
+    } else null
+    val blurActive = backdrop != null
+    val useProgressive = blurActive
+    val hazeState = rememberHazeState()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // 切走这一页时主动清焦点：否则输入框仍持有焦点，键盘会在别的页面弹出来
+    LaunchedEffect(isVisible) {
+        if (!isVisible) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+
+    // imePadding 挂在最外层：输入框是浮层，不跟着键盘走就会停在屏幕底部
+    Box(
         Modifier
             .fillMaxSize()
-            .padding(bottom = barInset)
+            // 只声明已消费底栏高度，不整体 padding：
+            // 否则输入框以下会露出 Scaffold 底色，形成一块不透明背景板
             .consumeWindowInsets(PaddingValues(bottom = barInset))
             .imePadding()
-            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
     ) {
-        AskHeader(
-            showNewChat = turns.isNotEmpty(),
-            onNewChat = { if (!loading) askViewModel.clear() },
-        )
-
-        // ---- 主区域 ----
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = if (turns.isEmpty()) Alignment.Center else Alignment.TopStart,
+        BlurContentBox(
+            backdrop = backdrop,
+            useProgressive = useProgressive,
+            hazeState = hazeState,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            if (turns.isEmpty()) {
-                Box(Modifier.padding(horizontal = 20.dp)) { Greeting() }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    itemsIndexed(turns) { _, turn -> TurnBlock(turn) }
-                    item {
-                        Text(
-                            text = "只发送本次查询到的数据，不上传完整账本",
-                            color = cs.onSurfaceVariantActions,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
+        Column(Modifier.fillMaxSize()) {
+            // ---- 主区域：从屏幕顶部铺满，顶部留白交给列表 contentPadding ----
+            // （不能用 Spacer 让位：那样列表绘制区域到不了 header 背后，haze 采不到东西）
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = if (turns.isEmpty()) Alignment.Center else Alignment.TopStart,
+            ) {
+                if (turns.isEmpty()) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = 56.dp + statusTop)
+                            .padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Greeting() }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = 56.dp + statusTop + 8.dp,
+                            // 内容可以滚到输入框和底栏之下（透过玻璃可见）
+                            // 输入框(52) + 间距(12) + 其上 8dp + 底栏占位 + 底部 8dp
+                            bottom = barInset + 52.dp + 12.dp + 16.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(turns) { _, turn -> TurnBlock(turn) }
+                        item {
+                            Text(
+                                text = "只发送本次查询到的数据，不上传完整账本",
+                                color = cs.onSurfaceVariantActions,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
                 }
             }
         }
+        }
 
-        // ---- 输入胶囊（紧贴悬浮底栏上方）----
+        // 悬浮标题栏：与主页同一个 BlurTopBar（渐进模糊 / 普通模糊按设置切换）
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(),
+        ) {
+            BlurTopBar(
+                backdrop = backdrop,
+                blurActive = blurActive,
+                useProgressive = useProgressive,
+                hazeState = hazeState,
+            ) {
+                AskHeader(
+                    showNewChat = turns.isNotEmpty(),
+                    onNewChat = { if (!loading) askViewModel.clear() },
+                    modifier = Modifier.padding(top = statusTop),
+                )
+            }
+        }
+
+        // ---- 输入胶囊：浮在内容之上，与底栏保持间距 ----
         AskInputBar(
             value = question,
             onValueChange = { question = it },
@@ -160,7 +232,10 @@ fun AskPage(
                 question = ""
                 askViewModel.send(q, transactions, actions)
             },
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                // 内容铺到屏幕底，输入框自己让出底栏（+8dp 间距）
+                .padding(start = 20.dp, end = 20.dp, bottom = barInset + 8.dp),
         )
     }
 }
@@ -216,9 +291,10 @@ private fun TurnBlock(turn: AskViewModel.Turn) {
 private fun AskHeader(
     showNewChat: Boolean,
     onNewChat: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
             .height(56.dp)
             .padding(horizontal = 12.dp),
@@ -240,15 +316,17 @@ private fun AskHeader(
             )
         }
         if (showNewChat) {
-            Text(
-                text = "新对话",
-                color = MiuixTheme.colorScheme.primary,
-                fontSize = 13.sp,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .clickable(onClick = onNewChat)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
+            IconButton(
+                onClick = onNewChat,
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.AddCircle,
+                    contentDescription = "新对话",
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }
@@ -297,11 +375,17 @@ private fun AskInputBar(
 ) {
     val cs = MiuixTheme.colorScheme
     val canSend = value.isNotBlank() && !loading
+    val isDark = cs.background.luminance() < 0.5f
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .background(cs.surfaceContainerHigh, RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(26.dp))
+            // 只做配色区分，不加模糊：比页面底色深一档，不透明才能稳定拉开边界
+            .background(
+                if (isDark) Color(0xFF3E3E3E) else Color(0xFFE2E2E2),
+                RoundedCornerShape(26.dp),
+            )
             .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

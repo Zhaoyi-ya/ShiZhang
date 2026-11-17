@@ -120,3 +120,20 @@ fun BlurContentBox(
         .then(if (useProgressive) Modifier.hazeSource(state = hazeState) else Modifier)
     Box(modifier = modifier.then(boxModifier)) { content() }
 }
+
+/**
+ * 局部毛玻璃：只给这一小块做背景模糊（不铺底色，底色由调用方决定）。
+ *
+ * 与 glass 材质不同，它不采样 layerBackdrop（不会自采样递归），
+ * 而是用 Haze 采样内容层（需已挂 hazeSource）。
+ */
+internal fun Modifier.localFrost(hazeState: HazeState?): Modifier {
+    if (hazeState == null) return this
+    return this.hazeEffect(
+        state = hazeState,
+        style = HazeDefaults.style(
+            backgroundColor = Color.Transparent,
+            blurRadius = 24.dp,
+        ),
+    )
+}
