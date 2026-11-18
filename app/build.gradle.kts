@@ -18,7 +18,7 @@ android {
         applicationId = "com.zhaoyi.maji"
         minSdk = 33
         targetSdk = 37
-        versionCode = 50
+        versionCode = 3
         versionName = "3.0"
         buildConfigField("String", "BUILD_DATE", "\"2026-06-19\"")
     }
@@ -102,6 +102,12 @@ dependencies {
 
     // 渐进模糊（Progressive blur）：Haze 库，用于设置「模糊样式=渐进」时替换 Miuix 默认毛玻璃
     implementation("dev.chrisbanes.haze:haze:1.7.2")
+
+    // WebDAV 备份：HttpURLConnection 的方法白名单不含 PROPFIND/MKCOL，只能换客户端
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // 自动备份的周期调度
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // 页面层级跳转：Miuix 0.9.4 起导航为自研实现（top.yukonga.miuix.kmp.nav），
     // 取代 0.9.3 里 fork 自 AndroidX navigation3 的 miuix-navigation3-ui。

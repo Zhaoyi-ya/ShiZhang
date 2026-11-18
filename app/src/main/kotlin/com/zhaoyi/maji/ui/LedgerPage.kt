@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -50,7 +49,6 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
-import top.yukonga.miuix.kmp.window.WindowDialog
 import androidx.compose.foundation.combinedClickable
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -92,18 +90,28 @@ fun LedgerPage(
     val monthFormat = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()) }
     val fullDayFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
 
+    // 「当前月份/今天」很便宜，每次重算；重的是全表过滤与分组，用 transactions 做 key 缓存
     val thisMonth = monthFormat.format(Date())
-    val monthTx = transactions.filter { monthFormat.format(Date(it.date)) == thisMonth }
-    val income = monthTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
-    val expense = monthTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
     val today = fullDayFormat.format(Date())
-    val todayExpense = transactions.filter {
-        fullDayFormat.format(Date(it.date)) == today && it.type == TransactionType.EXPENSE
-    }.sumOf { it.amount }
+    val monthStats = remember(transactions, thisMonth) {
+        val monthTx = transactions.filter { monthFormat.format(Date(it.date)) == thisMonth }
+        val income = monthTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+        val expense = monthTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+        income to expense
+    }
+    val income = monthStats.first
+    val expense = monthStats.second
+    val todayExpense = remember(transactions, today) {
+        transactions.filter {
+            fullDayFormat.format(Date(it.date)) == today && it.type == TransactionType.EXPENSE
+        }.sumOf { it.amount }
+    }
 
-    val dayGroups = transactions
-        .groupBy { fullDayFormat.format(Date(it.date)) }
-        .toSortedMap(compareByDescending { it })
+    val dayGroups = remember(transactions) {
+        transactions
+            .groupBy { fullDayFormat.format(Date(it.date)) }
+            .toSortedMap(compareByDescending { it })
+    }
 
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()

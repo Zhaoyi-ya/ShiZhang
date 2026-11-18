@@ -16,7 +16,6 @@ data class Transaction(
     val type: TransactionType,
     val category: String,
     val note: String? = null,
-    val imagePath: String? = null,
     val date: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
 )

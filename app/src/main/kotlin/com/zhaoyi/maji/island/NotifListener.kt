@@ -1,9 +1,6 @@
 package com.zhaoyi.maji.island
 
 import android.app.Notification
-import android.app.NotificationManager
-import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification

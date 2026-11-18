@@ -4,12 +4,12 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Transaction::class],
-    // 账户功能已移除，schema 变化；无真实数据，靠 destructive fallback 清库重建
-    version = 7,
+    // 项目尚未发布、无真实数据：schema 变化一律靠 destructive fallback 清库重建，
+    // 版本号因此固定从 1 开始，不维护迁移链
+    version = 1,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

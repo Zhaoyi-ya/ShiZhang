@@ -22,13 +22,16 @@
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
+    <!-- 允许明文流量：WebDAV 地址由用户填写，家庭 NAS / 局域网多为 http://。
+         注意：这只"允许"明文请求，不会把代码里写死 https 的 API（如 MiMo）降级为 http。 -->
     <application android:name=".MaJiApp"
         android:allowBackup="true"
         android:label="码记"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MaJi">
+        android:theme="@style/Theme.MaJi"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"

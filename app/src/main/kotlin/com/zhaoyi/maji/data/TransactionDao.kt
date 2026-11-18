@@ -26,4 +26,11 @@ interface TransactionDao {
 
     @Query("DELETE FROM transactions WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
+
+    /** 恢复备份时整表替换 */
+    @Query("DELETE FROM transactions")
+    suspend fun clear()
+
+    @Insert
+    suspend fun insertAll(list: List<Transaction>)
 }

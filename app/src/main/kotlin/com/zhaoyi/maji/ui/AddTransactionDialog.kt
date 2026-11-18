@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,7 +36,6 @@ import com.zhaoyi.maji.data.categoriesFor
 import com.zhaoyi.maji.data.TransactionType
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -48,20 +46,16 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.icon.extended.ExpandLess
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -88,20 +82,6 @@ private fun dayOffsetBetween(base: Calendar, target: Calendar): Int {
 }
 
 
-/**
- * 输入框在玻璃抽屉里的底色。
- *
- * 抽屉的玻璃容器色是 `background`（浅色 #F7F7F7），TextField 默认的 secondaryContainer
- * 是 #F0F0F0、surfaceContainerHighest 是 #E8E8E8 —— 三者只差 7~8 级，再被玻璃模糊一抹，
- * 输入框就等于没有边界。所以要跳到更外一档，并用不透明色，不再叠半透明：
- * 浅色 #E2E2E2（比背景深约 21 级），深色 #3E3E3E（比背景亮约 36 级）。
- */
-@Composable
-private fun fieldBackground(): Color {
-    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    return if (isDark) Color(0xFF3E3E3E) else Color(0xFFE2E2E2)
-}
-
 @Composable
 fun AddTransactionDialog(
     show: Boolean,
@@ -117,7 +97,6 @@ fun AddTransactionDialog(
     var type by remember { mutableStateOf(TransactionType.EXPENSE) }
     var categoryIndex by remember { mutableStateOf(0) }
     var note by remember { mutableStateOf("") }
-    val imagePaths = remember { mutableStateListOf<String>() }
     val activeCategories = categoriesFor(type)
 
     // GlassSegmentedTabRow 要求非空 Backdrop；关闭模糊时用空采样源兜底
@@ -160,15 +139,12 @@ fun AddTransactionDialog(
                 categoryIndex = allowed.indexOf(safe).coerceAtLeast(0)
                 note = editing.note ?: ""
                 date = editing.date
-                imagePaths.clear()
-                editing.imagePath?.let { imagePaths.add(it) }
             } else {
                 amountText = ""
                 type = TransactionType.EXPENSE
                 categoryIndex = 0
                 note = ""
                 date = System.currentTimeMillis()
-                imagePaths.clear()
             }
         }
     }
@@ -192,7 +168,6 @@ fun AddTransactionDialog(
                         type = type,
                         category = activeCategories[categoryIndex],
                         note = note.takeIf { it.isNotBlank() },
-                        imagePath = imagePaths.firstOrNull(),
                         date = date,
                     )
                 } else {
@@ -201,7 +176,6 @@ fun AddTransactionDialog(
                         type = type,
                         category = activeCategories[categoryIndex],
                         note = note.takeIf { it.isNotBlank() },
-                        imagePath = imagePaths.firstOrNull(),
                         date = date,
                     )
                 }
@@ -366,10 +340,6 @@ fun AddTransactionDialog(
                             backgroundColor = fieldBackground(),
                         ),
                 )
-                if (imagePaths.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text("已附 ${imagePaths.size} 张截图（后续可用于识别）", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                }
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -431,7 +401,7 @@ fun AddTransactionDialog(
                     text = "取消",
                     onClick = { showDatePicker = false },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColors()
+                    colors = ButtonDefaults.textButtonColors(color = fieldBackground())
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButton(

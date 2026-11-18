@@ -48,28 +48,15 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import androidx.compose.ui.graphics.luminance
-import top.yukonga.miuix.kmp.material.GlassColorBlendMode
-import top.yukonga.miuix.kmp.material.GlassColorLayer
-import top.yukonga.miuix.kmp.material.GlassMaterial
-import top.yukonga.miuix.kmp.material.GlassMaterials
-import androidx.compose.foundation.border
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.graphics.BlendMode
-import top.yukonga.miuix.kmp.material.EdgeLightSource
-import top.yukonga.miuix.kmp.material.EdgePeak
-import top.yukonga.miuix.kmp.material.EdgeStroke
-import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRowDefaults
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -129,8 +116,18 @@ fun ReportPage(
     val days = maxOf(1, ((range.endInclusive - range.start) / (24 * 3600 * 1000) + 1).toInt())
     val avg = total / days
 
-    val incomeTotal = transactions.filter { it.date in range.start..range.endInclusive && it.type == TransactionType.INCOME }.sumOf { it.amount }
-    val expenseTotal = transactions.filter { it.date in range.start..range.endInclusive && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+    // 收支合计并进同一个缓存，避免每次重组再全表扫两遍
+    val totals = remember(transactions, range) {
+        var inc = 0.0; var exp = 0.0
+        for (t in transactions) {
+            if (t.date in range.start..range.endInclusive) {
+                if (t.type == TransactionType.INCOME) inc += t.amount else exp += t.amount
+            }
+        }
+        inc to exp
+    }
+    val incomeTotal = totals.first
+    val expenseTotal = totals.second
     val balance = incomeTotal - expenseTotal
 
     val dateLabel = remember(range, period) { formatRangeLabel(period, range) }
@@ -461,7 +458,7 @@ private fun ReportDatePicker(
                     text = "取消",
                     onClick = onDismissRequest,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColors()
+                    colors = ButtonDefaults.textButtonColors(color = fieldBackground())
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButton(

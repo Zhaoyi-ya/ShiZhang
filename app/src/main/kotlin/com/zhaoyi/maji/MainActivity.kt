@@ -47,10 +47,8 @@ class MainActivity : ComponentActivity() {
         val prefs = Prefs.get(this, Prefs.Category.GENERAL)
         val savedMode = prefs.getString("theme_mode", "system") ?: "system"
         val themeMode = mutableIntStateOf(0)
-        val accentIdx = mutableIntStateOf(0)
 
         themeMode.value = when (savedMode) { "light" -> 1; "dark" -> 2; else -> 0 }
-        accentIdx.value = when (prefs.getString("accent_color", "blue")) { "blue" -> 0; "red" -> 1; "yellow" -> 2; "green" -> 3; "teal" -> 4; else -> 0 }
 
         setContent {
             val mode = themeMode.value
@@ -59,16 +57,8 @@ class MainActivity : ComponentActivity() {
                 2 -> ColorSchemeMode.Dark
                 else -> ColorSchemeMode.System
             }
-            val currentAccent = accentIdx.value
-            val accentColor = remember(currentAccent) {
-                when (currentAccent) {
-                    0 -> Color(0xFF3482FF)
-                    1 -> Color(0xFFE94634)
-                    2 -> Color(0xFFFFB21D)
-                    3 -> Color(0xFF36D167)
-                    else -> Color(0xFF1ABC9C)
-                }
-            }
+            // 主题色固定为蓝色：去掉主题色选项，避免部分按钮在非蓝主题下配色异常
+            val accentColor = Color(0xFF3482FF)
 
             val controller = remember(colorSchemeMode, accentColor) {
                 ThemeController(
@@ -104,10 +94,6 @@ class MainActivity : ComponentActivity() {
                         themeMode.value = when (newMode) { "light" -> 1; "dark" -> 2; else -> 0 }
                         prefs.edit().putString("theme_mode", newMode).apply()
                     },
-                    onAccentColorChange = { accent ->
-                        accentIdx.value = when (accent) { "blue" -> 0; "red" -> 1; "yellow" -> 2; "green" -> 3; "teal" -> 4; else -> 0 }
-                        prefs.edit().putString("accent_color", accent).apply()
-                    }
                 )
             }
         }

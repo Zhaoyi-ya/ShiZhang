@@ -11,20 +11,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.material.GlassColorBlendMode
-import top.yukonga.miuix.kmp.material.GlassColorLayer
-import top.yukonga.miuix.kmp.material.GlassMaterial
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.material.GlassDefaults
-import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
-import top.yukonga.miuix.kmp.material.GlassMaterials
-import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 顶栏圆形按钮（返回 / 搜索 / 全选 / 删除）。
@@ -50,14 +40,9 @@ internal fun GlassTopIconButton(
         label = "glassTopButtonAlpha",
     )
     val size = GlassTopAppBarDefaults.ButtonSize
-    Box(
-        modifier = Modifier.size(size),
-        contentAlignment = Alignment.Center,
-    ) {
-        // 背景层直接用官方 GlassIconButton：自己拼 Modifier.glass 时，
-        // 在这套页面环境下材质渲染不出可见的面（试过 puredThinGlass / SrcOver 都不行），
-        // 官方组件内部有完整的材质与描边处理。
-        // onClick 传空，只借它画背景；淡入淡出由外层 alpha 控制。
+    Box(Modifier.size(size)) {
+        // 背景层：只在标题折叠后显现，纯绘制。它内部的 clickable(onClick={}) 在下方，
+        // 点击会被上层前景的点击层拦截，所以这里不会吃掉点击。
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -71,7 +56,15 @@ internal fun GlassTopIconButton(
                 ) {}
             }
         }
-        Box(Modifier.clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        // 点击与按压反馈跟着图标走：始终存在的整块圆形区域，与背景是否显现无关。
+        // 按圆形裁剪，避免只包图标时出现"正方形、仅图标大小"的 ripple。
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
             content()
         }
     }

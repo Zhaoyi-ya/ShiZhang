@@ -2,12 +2,10 @@ package com.zhaoyi.maji.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.net.Uri
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -39,12 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import com.zhaoyi.maji.MainActivity
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,21 +50,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import dev.chrisbanes.haze.rememberHazeState
@@ -84,8 +74,8 @@ import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 fun SettingsPage(
     onAboutClick: () -> Unit = {},
     onPermissionCheckClick: () -> Unit = {},
+    onWebDavBackupClick: () -> Unit = {},
     onThemeChange: (String) -> Unit = {},
-    onAccentColorChange: (String) -> Unit = {},
     refreshKey: Int = 0,
     onBack: () -> Unit = {},
     /** 作为底栏一级页面时不显示返回键；从二级路由进入时才显示 */
@@ -102,20 +92,6 @@ fun SettingsPage(
     val themeItems = listOf("跟随系统", "浅色", "深色")
     val themeKeys = listOf("system", "light", "dark")
     val themeIdx = themeKeys.indexOf(themeMode).coerceAtLeast(0)
-    val accentColors = listOf(
-        Color(0xFF3482FF), Color(0xFFFF5B29), Color(0xFFFFB21D), Color(0xFF36D167), Color(0xFF1ABC9C)
-    )
-    val accentKeys = listOf("blue", "red", "yellow", "green", "teal")
-    val accentLabels = listOf("蓝色", "红色", "黄色", "绿色", "青色")
-    val currentAccent = Prefs.get(ctx, Prefs.Category.GENERAL).getString("accent_color", "blue") ?: "blue"
-    val accentIdx = accentKeys.indexOf(currentAccent).coerceAtLeast(0)
-    val accentSpinnerItems = accentLabels.mapIndexed { i, label ->
-        DropdownItem(
-            icon = { Icon(RoundedRectanglePainter(accentColors[i]), label, Modifier.padding(end = 12.dp), accentColors[i]) },
-            text = label
-        )
-    }
-
     // 账单导入多选项弹窗状态（必须在 launcher 之前声明，lambda 才能捕获）
 
     // 导出：SAF 选保存位置
@@ -238,6 +214,8 @@ fun SettingsPage(
                             recPrefs.edit().putString("recognition_backend", key).apply()
                             if (key == "mimo") {
                                 val existing = com.zhaoyi.maji.island.MiclawSessionStore.load(ctx)
+                                // 一律弹登录框；已有登录态时框内会多一个"沿用已有登录账户"，
+                                // 避免为了切回模型又走一遍账号密码 + 验证码（会累积风控评分）
                                 mimoLoggedIn = existing != null
                                 mimoAccount = existing?.userId ?: ""
                                 mimoPassword = ""; mimoCaptcha = ""
@@ -292,6 +270,11 @@ fun SettingsPage(
                         summary = "导出全部账单为通用CSV（未加密）",
                         onClick = { csvExportLauncher.launch("maji_transactions.csv") },
                     )
+                    ArrowPreference(
+                        title = "WebDAV 备份",
+                        summary = "把账单备份到自己的 NAS / 网盘",
+                        onClick = onWebDavBackupClick,
+                    )
                 }
             }
 
@@ -305,14 +288,6 @@ fun SettingsPage(
                         selectedIndex = themeIdx,
                         backdrop = backdrop,
                         onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) },
-                    )
-                    GlassDropdownPreference(
-                        title = "主题色",
-                        summary = "选择应用主题色",
-                        items = accentLabels,
-                        selectedIndex = accentIdx,
-                        backdrop = backdrop,
-                        onSelectedIndexChange = { onAccentColorChange(accentKeys[it]) },
                     )
                     val islandItems = listOf("小米超级岛", "Live Update (Android 16)")
                     val islandKeys = listOf("xiaomi", "live_update")
@@ -377,7 +352,10 @@ fun SettingsPage(
                         onValueChange = { apiUrl = it },
                         label = "API 地址",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = TextFieldDefaults.textFieldColors(
+                            backgroundColor = fieldBackground(),
+                        ),
                     )
                     Spacer(Modifier.height(12.dp))
                     TextField(
@@ -385,7 +363,10 @@ fun SettingsPage(
                         onValueChange = { modelName = it },
                         label = "模型名称",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = TextFieldDefaults.textFieldColors(
+                            backgroundColor = fieldBackground(),
+                        ),
                     )
                     Spacer(Modifier.height(12.dp))
                     TextField(
@@ -393,7 +374,10 @@ fun SettingsPage(
                         onValueChange = { apiKey = it },
                         label = "API Key",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = TextFieldDefaults.textFieldColors(
+                            backgroundColor = fieldBackground(),
+                        ),
                     )
                     Spacer(Modifier.height(20.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -401,6 +385,7 @@ fun SettingsPage(
                             text = "取消",
                             onClick = { showApiConfig = false },
                             modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColors(color = fieldBackground()),
                         )
                         Spacer(Modifier.width(20.dp))
                         TextButton(
@@ -440,7 +425,10 @@ fun SettingsPage(
                         label = "小米账号（手机号/邮箱/ID）",
                         singleLine = true,
                         enabled = !mimoLoading,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = TextFieldDefaults.textFieldColors(
+                            backgroundColor = fieldBackground(),
+                        ),
                     )
                     Spacer(Modifier.height(12.dp))
                     TextField(
@@ -449,7 +437,10 @@ fun SettingsPage(
                         label = "密码",
                         singleLine = true,
                         enabled = !mimoLoading,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = TextFieldDefaults.textFieldColors(
+                            backgroundColor = fieldBackground(),
+                        ),
                     )
                     // 取成本地不可变变量，绕过委托属性的智能转换限制
                     val captchaBytes = mimoCaptchaBytes
@@ -464,7 +455,10 @@ fun SettingsPage(
                             label = "验证码",
                             singleLine = true,
                             enabled = !mimoLoading,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = TextFieldDefaults.textFieldColors(
+                                backgroundColor = fieldBackground(),
+                            ),
                         )
                     }
                     if (mimoTwoFactorFlag != 0) {
@@ -475,7 +469,10 @@ fun SettingsPage(
                             label = if (mimoTwoFactorFlag == 4) "短信验证码" else "邮箱验证码",
                             singleLine = true,
                             enabled = !mimoLoading,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = TextFieldDefaults.textFieldColors(
+                                backgroundColor = fieldBackground(),
+                            ),
                         )
                     }
                     if (mimoTwoFactorFlag != 0) {
@@ -495,12 +492,27 @@ fun SettingsPage(
                             colors = ButtonDefaults.textButtonColorsPrimary(),
                         )
                     }
+                    if (mimoLoggedIn) {
+                        Spacer(Modifier.height(16.dp))
+                        // 已有登录态：直接沿用，不发任何登录请求
+                        TextButton(
+                            text = "沿用已有登录账户",
+                            onClick = {
+                                showMimoLogin = false
+                                mimoClient.reset()
+                                Toast.makeText(ctx, "已切换到小米 MiMo（沿用已保存的登录状态）", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
+                    }
                     Spacer(Modifier.height(20.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(
                             text = "取消",
                             onClick = { showMimoLogin = false; mimoClient.reset() },
                             modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColors(color = fieldBackground()),
                         )
                         Spacer(Modifier.width(20.dp))
                         TextButton(
@@ -603,17 +615,3 @@ private fun CaptchaImage(bytes: ByteArray) {
     )
 }
 
-private class RoundedRectanglePainter(
-    private val color: Color,
-    private val cornerRadius: Dp = 6.dp,
-) : Painter() {
-    override val intrinsicSize = Size.Unspecified
-
-    override fun DrawScope.onDraw() {
-        drawRoundRect(
-            color = color,
-            size = Size(size.width, size.height),
-            cornerRadius = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx()),
-        )
-    }
-}

@@ -10,9 +10,7 @@ import com.zhaoyi.maji.data.INCOME_CATEGORIES_TEXT
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Locale
 
 /**
  * 在线大模型识别客户端。调用 OpenAI 兼容 API（含 MiMo、智谱等）。

@@ -4,32 +4,19 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import dev.chrisbanes.haze.rememberHazeState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.text.style.TextOverflow
 import com.zhaoyi.maji.ui.ReportPage
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -46,25 +33,14 @@ import top.yukonga.miuix.kmp.icon.glass.AppData
 import top.yukonga.miuix.kmp.icon.glass.AfterSalesPolicy
 import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurDefaults
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.squircle.squircleBackground
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.activity.compose.BackHandler
 import com.zhaoyi.maji.AppLaunchRequests
-import top.yukonga.miuix.kmp.window.WindowDialog
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.NavKey
@@ -82,13 +58,13 @@ private data object ScreenAbout : ScreenRoute
 private data object ScreenLicense : ScreenRoute
 private data object ScreenPermissionCheck : ScreenRoute
 private data object ScreenNotifySettings : ScreenRoute
+private data object ScreenWebDav : ScreenRoute
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel = viewModel(),
     onThemeChange: (String) -> Unit = {},
-    onAccentColorChange: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val pagerState = rememberPagerState(pageCount = { 4 })
@@ -183,6 +159,9 @@ fun MainScreen(
     val popNotifySettings: () -> Unit = {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
+    val popWebDav: () -> Unit = {
+        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    }
 
     NavDisplay(
         backStack = backStack,
@@ -193,6 +172,7 @@ fun MainScreen(
                 backStack.size > 1 && backStack.last() is ScreenLicense -> popLicense()
                 backStack.size > 1 && backStack.last() is ScreenPermissionCheck -> popPermissionCheck()
                 backStack.size > 1 && backStack.last() is ScreenNotifySettings -> popNotifySettings()
+                backStack.size > 1 && backStack.last() is ScreenWebDav -> popWebDav()
                 else -> (context as? android.app.Activity)?.finish()
             }
         },
@@ -311,11 +291,8 @@ fun MainScreen(
                             3 -> SettingsPage(
                                 onAboutClick = { backStack.add(ScreenAbout) },
                                 onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
+                                onWebDavBackupClick = { backStack.add(ScreenWebDav) },
                                 onThemeChange = onThemeChange,
-                                onAccentColorChange = { accent ->
-                                    genPrefs.edit().putString("accent_color", accent).apply()
-                                    (context as? android.app.Activity)?.recreate()
-                                },
                                 refreshKey = 0,
                                 showBack = false,
                                 bottomPadding = homeBottomPadding,
@@ -418,6 +395,9 @@ fun MainScreen(
         entry<ScreenLicense> {
             LicensePage(onBack = popLicense)
         }
+        entry<ScreenWebDav> {
+            WebDavBackupPage(onBack = popWebDav)
+        }
         entry<ScreenPermissionCheck> {
             PermissionCheckPage(onBack = popPermissionCheck)
         }
@@ -438,38 +418,6 @@ private data class ActionSpec(
 
 /** 悬浮底栏高度：药丸与右侧圆形「+」按钮共用，保证两者完全等高。 */
 private val FloatBarHeight = 52.dp
-
-/** 底栏右侧的圆形「记一笔」按钮，直径与底栏高度一致。 */
-@Composable
-private fun AddCircleButton(onClick: () -> Unit) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    Box(
-        modifier = Modifier
-            .size(FloatBarHeight)
-            .dropShadow(
-                shape = CircleShape,
-                shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = 0.2f),
-            )
-            .clip(CircleShape)
-            .background(
-                MiuixTheme.colorScheme.primary.copy(alpha = if (pressed) 0.72f else 1f)
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = MiuixIcons.Add,
-            contentDescription = "记一笔",
-            tint = Color.White,
-            modifier = Modifier.size(24.dp),
-        )
-    }
-}
 
 @Composable
 private fun ActionBar(

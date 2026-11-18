@@ -7,7 +7,6 @@ import com.composables.icons.lucide.ArrowUpRight
 import com.composables.icons.lucide.Baby
 import com.composables.icons.lucide.Briefcase
 import com.composables.icons.lucide.Bus
-import com.composables.icons.lucide.Car
 import com.composables.icons.lucide.CreditCard
 import com.composables.icons.lucide.Dumbbell
 import com.composables.icons.lucide.GraduationCap
@@ -32,7 +31,6 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ShoppingCart
 import com.composables.icons.lucide.Smartphone
 import com.composables.icons.lucide.Stethoscope
-import com.composables.icons.lucide.TrendingUp
 import com.composables.icons.lucide.Utensils
 import com.composables.icons.lucide.Wallet
 
