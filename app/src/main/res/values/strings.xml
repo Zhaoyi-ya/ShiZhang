@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">码记快捷键，按下音量键组合实现快速截图识别记账。不会读取任何页面内容。</string>
+    <string name="accessibility_service_description">拾账快捷键，按下音量键组合实现快速截图识别记账。不会读取任何页面内容。</string>
 </resources>

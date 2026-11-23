@@ -7,7 +7,7 @@ powershell -Command "[System.Console]::Clear(); Write-Host ''" >nul 2>&1
 cls
 
 echo ========================================
-echo   码记 MaJi - Build ^& Install
+echo   拾账 Shizhang - Build ^& Install
 echo   %date% %time%
 echo ========================================
 echo.
@@ -39,7 +39,7 @@ if %ERRORLEVEL% neq 0 (
 echo.
 
 echo [3/3] Launching...
-adb shell am start -n com.zhaoyi.maji/.MainActivity
+adb shell am start -n com.zhaoyi.shizhang/.MainActivity
 echo.
 echo ========================================
 echo   Done!

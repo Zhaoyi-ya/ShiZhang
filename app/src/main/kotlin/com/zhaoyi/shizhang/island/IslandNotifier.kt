@@ -1,0 +1,294 @@
+package com.zhaoyi.shizhang.island
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.zhaoyi.shizhang.MainActivity
+import com.zhaoyi.shizhang.R
+import org.json.JSONObject
+
+/**
+ * 超级岛后端（小米 HyperOS）：承载进度通知（截图中 / 识别中）与记账结果上岛。
+ *
+ * 岛渲染结构严格沿用仓库初始提交中已验证可上岛、且左右不空的结构：
+ *  - [bigIslandArea] 同时包含 [imageTextInfoLeft]（左：应用图标）与顶层 [textInfo]
+ *    （右：文本，作为 imageTextInfoLeft 的兄弟节点，而非塞进其内部——塞进去会导致
+ *    图标+文字全堆在左块、右边空一大块）；
+ *  - [smallIslandArea] 使用 [imageTextInfoRight]（type=6）承载紧凑态；
+ *  - 右栏组件必须用 type=6（普通图文组件1 用 type=1 在右栏不渲染）。
+ *
+ * 外层契约：
+ *  - `miui.focus.param` → `param_v2.protocol`（3，匹配本机焦点协议）、`business`（业务标识）。
+ */
+object IslandNotifier {
+
+    private const val CHANNEL_ID = "shizhang_island"
+    private const val ID_BASE = 7100
+    private const val LOG_TAG = "shizhang_island"
+
+    // ── 对外 API ──
+
+    fun ensureChannel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "识别与记账提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "截图识别进度与记账结果通知"
+                    setShowBadge(false)
+                }
+            )
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  岛 JSON 构造
+    // ══════════════════════════════════════════════════════════
+
+    /**
+     * 构造记账结果的完整 `miui.focus.param`。
+     *
+     * 岛内展示效果（与进度岛同一套已验证结构，左右分栏）：
+     *   大岛：左 [图标 + 已记X笔]    右 **¥6.0** / 其他
+     *   小岛：右 [图标] **¥6.0** / 其他
+     */
+    private fun buildLedgerFocusParam(
+        amount: String,       // e.g. "¥6.0"（大字 / 关键信息）
+        category: String,     // e.g. "其他"（后置小字）
+        description: String,  // e.g. "已记一笔"（前置小字）
+    ): String {
+        val appIcon = "miui.focus.pic_icon_main"
+        val param = JSONObject().put("param_v2", JSONObject().apply {
+            put("protocol", 3)
+            put("business", "shizhang_ledger")
+            put("ticker", "$description $amount")
+            put("tickerPic", "miui.focus.pic_app")
+            put("param_island", JSONObject().apply {
+                put("islandProperty", 1)
+
+                // ── 大岛：左 [图标 + 已记X笔] + 右 [金额 / 分类] ──
+                put("bigIslandArea", JSONObject().apply {
+                    // 左：应用图标 + "已记X笔"（图文组件1，文本内嵌在组件左侧）
+                    put("imageTextInfoLeft", JSONObject().apply {
+                        put("type", 1)
+                        put("picInfo", JSONObject().apply {
+                            put("type", 1)
+                            put("pic", appIcon)
+                        })
+                        put("textInfo", JSONObject().apply {
+                            put("title", description)     // 左栏文字："已记一笔" / "已记X笔"
+                            put("showHighlightColor", false)
+                            put("narrowFont", false)
+                        })
+                    })
+                    // 右：文本（与 imageTextInfoLeft 平级，渲染到图标右侧填满分栏）
+                    put("textInfo", JSONObject().apply {
+                        put("title", amount)             // 大字（关键信息）："¥6.0"
+                        put("content", category)         // 后置小字："其他"
+                        put("showHighlightColor", false)
+                        put("narrowFont", false)
+                    })
+                })
+
+                // ── 小岛：右栏图文组件（type=6）──
+                put("smallIslandArea", JSONObject().apply {
+                    put("imageTextInfoRight", JSONObject().apply {
+                        put("type", 6)
+                        put("textInfo", JSONObject().apply {
+                            put("title", amount)         // 大字："¥6.0"
+                            put("content", category)     // 小字："其他"
+                            put("showHighlightColor", false)
+                        })
+                        put("picInfo", JSONObject().apply {
+                            put("type", 4)
+                            put("pic", appIcon)
+                        })
+                    })
+                })
+            })
+        }).toString()
+        Log.d(LOG_TAG, "focusParam(ledger)=$param")
+        return param
+    }
+
+    /**
+     * 构造进度通知的完整 `miui.focus.param`（沿用仓库初始提交结构，左右不空）。
+     *
+     * 岛内展示：左 [图标] 右 [text]。
+     */
+    private fun buildProgressFocusParam(text: String): String {
+        val appIcon = "miui.focus.pic_icon_main"
+        val param = JSONObject().put("param_v2", JSONObject().apply {
+            put("protocol", 3)
+            put("ticker", text)
+            put("tickerPic", "miui.focus.pic_app")
+            put("param_island", JSONObject().apply {
+                put("islandProperty", 1)
+                put("bigIslandArea", JSONObject().apply {
+                    // 左：应用图标
+                    put("imageTextInfoLeft", JSONObject().apply {
+                        put("type", 1)
+                        put("picInfo", JSONObject().apply {
+                            put("type", 1)
+                            put("pic", appIcon)
+                        })
+                    })
+                    // 右：文本（兄弟节点）
+                    put("textInfo", JSONObject().apply {
+                        put("title", text)
+                        put("showHighlightColor", false)
+                    })
+                })
+                // 小岛：右栏图文组件（type=6）
+                put("smallIslandArea", JSONObject().apply {
+                    put("imageTextInfoRight", JSONObject().apply {
+                        put("type", 6)
+                        put("textInfo", JSONObject().apply {
+                            put("title", text)
+                            put("showHighlightColor", false)
+                        })
+                        put("picInfo", JSONObject().apply {
+                            put("type", 4)
+                            put("pic", appIcon)
+                        })
+                    })
+                })
+            })
+        }).toString()
+        Log.d(LOG_TAG, "focusParam(progress)=$param")
+        return param
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  通用 extras
+    // ══════════════════════════════════════════════════════════
+
+    private fun buildExtras(paramJson: String, context: Context): android.os.Bundle {
+        val appIcon = android.graphics.drawable.Icon.createWithResource(context, R.mipmap.ic_launcher)
+        val pics = android.os.Bundle().apply {
+            putParcelable("miui.focus.pic_icon_main", appIcon)
+            putParcelable("miui.focus.pic_app", appIcon)
+        }
+        return android.os.Bundle().apply {
+            putString("miui.focus.param", paramJson)
+            putBundle("miui.focus.pics", pics)
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  公开方法
+    // ══════════════════════════════════════════════════════════
+
+    /** 进度通知：截图中 / 识别中 —— 结构沿用初始提交，左右分栏不空。 */
+    fun showProgress(context: Context, text: String) {
+        ensureChannel(context)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val n = Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle(text).setContentText("正在处理截图")
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true).setShowWhen(false)
+            .addExtras(buildExtras(buildProgressFocusParam(text), context))
+            .build()
+        nm.notify(PROGRESS_ID, n)
+        progressCtx = context.applicationContext
+        progressHandler.removeCallbacks(progressAutoDismiss)
+        progressHandler.postDelayed(progressAutoDismiss, PROGRESS_TIMEOUT_MS)
+    }
+
+    fun dismissProgress(context: Context) {
+        progressHandler.removeCallbacks(progressAutoDismiss)
+        progressCtx = null
+        context.getSystemService(NotificationManager::class.java).cancel(PROGRESS_ID)
+    }
+
+    /**
+     * 记账成功 → 上岛：
+     * 使用独立通知位 [LEDGER_ID]，作为全新岛条目展示；
+     * 点击打开对应账单编辑面板；[LEDGER_TIMEOUT_MS] 后自动收起。
+     *
+     * 岛结构与进度岛同一套已验证渲染方案（左图标 + 右文本，拆成两部分）。
+     *
+     * @param title  人类可读标题（如 "已记一笔"），映射为左侧 imageTextInfoLeft.textInfo.title
+     * @param body   "分类 ¥金额" 格式，内部解析为右侧 textInfo.title(金额) + textInfo.content(分类)
+     * @param txnId  可选，点击时传入编辑面板的事务 ID
+     */
+    fun notifyLedger(context: Context, title: String, body: String, txnId: String? = null) {
+        ensureChannel(context)
+        val nm = context.getSystemService(NotificationManager::class.java)
+
+        // 清掉进度残留
+        progressHandler.removeCallbacks(progressAutoDismiss)
+        progressCtx = null
+        nm.cancel(PROGRESS_ID)
+
+        // 解析 body "分类 ¥金额" → 分类 + 金额
+        val parts = body.split(" ", limit = 2)
+        val category = parts.getOrNull(0) ?: ""
+        val amount = parts.getOrNull(1) ?: body
+
+        val contentIntent = PendingIntent.getActivity(
+            context, 0,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (txnId != null) putExtra(MainActivity.EXTRA_EDIT_TXN_ID, txnId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle(title).setContentText(body)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true).setShowWhen(false)
+            .setContentIntent(contentIntent)
+            .addExtras(buildExtras(buildLedgerFocusParam(amount, category, title), context))
+            .build()
+        nm.notify(LEDGER_ID, n)
+
+        // 自动收起
+        ledgerCtx = context.applicationContext
+        ledgerHandler.removeCallbacks(ledgerAutoDismiss)
+        ledgerHandler.postDelayed(ledgerAutoDismiss, LEDGER_TIMEOUT_MS)
+    }
+
+    /** 识别到空内容时，发一条普通通知提醒。 */
+    fun notifyEmptyResult(context: Context) {
+        ensureChannel(context)
+        val n = Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle("未识别到有效内容")
+            .setContentText("截图中未检测到账单")
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(EMPTY_ID, n)
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  通知 ID & 自动收起
+    // ══════════════════════════════════════════════════════════
+
+    private const val PROGRESS_ID = ID_BASE + 9000
+    private const val LEDGER_ID  = ID_BASE + 9001
+    private const val EMPTY_ID   = ID_BASE + 9002
+
+    private const val PROGRESS_TIMEOUT_MS = 120_000L
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private var progressCtx: Context? = null
+    private val progressAutoDismiss = Runnable {
+        progressCtx?.let { ctx ->
+            runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(PROGRESS_ID) }
+        }
+    }
+
+    private const val LEDGER_TIMEOUT_MS = 6_000L
+    private val ledgerHandler = Handler(Looper.getMainLooper())
+    private var ledgerCtx: Context? = null
+    private val ledgerAutoDismiss = Runnable {
+        ledgerCtx?.let { ctx ->
+            runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(LEDGER_ID) }
+        }
+    }
+}

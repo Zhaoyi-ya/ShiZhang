@@ -1,4 +1,4 @@
-//! maji_core — 码记 Rust 后端 (全局共享 TLS + Client 配置)
+//! shizhang_core — 拾账 Rust 后端 (全局共享 TLS + Client 配置)
 
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
@@ -210,7 +210,7 @@ fn ensure_logger() {
         android_logger::init_once(
             android_logger::Config::default()
                 .with_max_level(log::LevelFilter::Info)
-                .with_tag("maji_core"),
+                .with_tag("shizhang_core"),
         );
     });
 }
@@ -224,7 +224,7 @@ fn out(env: &mut JNIEnv<'_>, json: &str) -> jstring {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_zhaoyi_maji_island_RustBridge_callMiclawNative<'local>(
+pub extern "system" fn Java_com_zhaoyi_shizhang_island_RustBridge_callMiclawNative<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     j_service_token: JString<'local>,
@@ -260,7 +260,7 @@ pub extern "system" fn Java_com_zhaoyi_maji_island_RustBridge_callMiclawNative<'
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_zhaoyi_maji_island_RustBridge_warmUpMiclawNative<'local>(
+pub extern "system" fn Java_com_zhaoyi_shizhang_island_RustBridge_warmUpMiclawNative<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     j_service_token: JString<'local>,
@@ -295,7 +295,7 @@ pub extern "system" fn Java_com_zhaoyi_maji_island_RustBridge_warmUpMiclawNative
 
 /// 由 Kotlin 侧用 Android 平台解析器解析出 IPv4 后调用，钉死到 Client 绕过 IPv6 黑洞。
 #[no_mangle]
-pub extern "system" fn Java_com_zhaoyi_maji_island_RustBridge_setMiclawV4Native(
+pub extern "system" fn Java_com_zhaoyi_shizhang_island_RustBridge_setMiclawV4Native(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
     j_ip: JString<'_>,

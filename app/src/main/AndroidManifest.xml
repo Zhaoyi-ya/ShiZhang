@@ -10,9 +10,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
-    <!-- 前台保活服务 -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 开机自启动：拉起主界面恢复核心后台初始化（小米需在安全中心授予自启动权限） -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 每日 00:00 精确刷新桌面小组件（跨天重算「今日」所需；Android 12+ 受限权限，MIUI 需在设置授予"精确闹钟"） -->
@@ -24,13 +21,13 @@
 
     <!-- 允许明文流量：WebDAV 地址由用户填写，家庭 NAS / 局域网多为 http://。
          注意：这只"允许"明文请求，不会把代码里写死 https 的 API（如 MiMo）降级为 http。 -->
-    <application android:name=".MaJiApp"
+    <application android:name=".ShizhangApp"
         android:allowBackup="true"
-        android:label="码记"
+        android:label="拾账"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MaJi"
+        android:theme="@style/Theme.Shizhang"
         android:usesCleartextTraffic="true">
 
         <activity
@@ -49,7 +46,7 @@
              比短信广播可靠得多；需要在系统设置中手动授予「通知使用权」 -->
         <service
             android:name=".island.NotifListener"
-            android:label="码记·通认识别"
+            android:label="拾账·通认识别"
             android:exported="false"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -97,7 +94,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.accessibilityservice"
-                android:resource="@xml/maji_accessibility_service" />
+                android:resource="@xml/shizhang_accessibility_service" />
         </service>
 
         <!-- 快捷磁贴：用户主动点击启动识别（冷启动最可靠的触发方式） -->
@@ -105,7 +102,7 @@
             android:name=".island.CaptureTileService"
             android:exported="true"
             android:icon="@drawable/ic_island_notification"
-            android:label="码记识别"
+            android:label="拾账识别"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -119,7 +116,7 @@
             android:foregroundServiceType="mediaProjection|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="maji screenshot recognition" />
+                android:value="shizhang screenshot recognition" />
         </service>
 
         <!-- 截图桥接页 -->

@@ -11,11 +11,11 @@ plugins {
 }
 
 android {
-    namespace = "com.zhaoyi.maji"
+    namespace = "com.zhaoyi.shizhang"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.zhaoyi.maji"
+        applicationId = "com.zhaoyi.shizhang"
         minSdk = 33
         targetSdk = 37
         versionCode = 3
@@ -140,18 +140,16 @@ dependencies {
 
 // 输出 APK 文件名带上版本号，便于区分每次构建产物。
 // 不直接改 variant API 的 outputFileName（AGP 8 + Kotlin DSL 下与 stdlib `Iterable.all` 有歧义且 API 已不可见），
-// 改为在 assembleRelease 完成后直接重命名产物文件。
+// 保留 AGP 原始产物路径供构建元数据和安装脚本使用，另存带版本号的发布文件。
 afterEvaluate {
     tasks.named("assembleRelease") {
         doLast {
             val vName = android.defaultConfig.versionName ?: "app"
             val outDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
-            val src = File(outDir, "app-release.apk")
-            val dst = File(outDir, "maji-$vName.apk")
-            if (src.exists()) {
-                if (dst.exists()) dst.delete()
-                check(src.renameTo(dst)) { "重命名 APK 失败: ${src.absolutePath} -> ${dst.absolutePath}" }
-            }
+            val isSigned = android.signingConfigs.getByName("release").storeFile != null
+            val suffix = if (isSigned) "" else "-unsigned"
+            val src = File(outDir, "app-release$suffix.apk")
+            src.copyTo(File(outDir, "shizhang-$vName$suffix.apk"), overwrite = true)
         }
     }
 }
