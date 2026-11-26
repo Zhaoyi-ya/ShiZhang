@@ -289,11 +289,11 @@ fun SettingsPage(
                         backdrop = backdrop,
                         onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) },
                     )
-                    val islandItems = listOf("小米超级岛", "Live Update (Android 16)")
-                    val islandKeys = listOf("xiaomi", "live_update")
+                    val islandItems = listOf("小米超级岛", "Live Update (Android 16+)", "普通通知")
+                    val islandKeys = listOf("xiaomi", "live_update", "normal")
                     val islandIdx = islandKeys.indexOf(islandMode).coerceAtLeast(0)
                     GlassDropdownPreference(
-                        title = "岛样式",
+                        title = "通知样式",
                         items = islandItems,
                         selectedIndex = islandIdx,
                         backdrop = backdrop,

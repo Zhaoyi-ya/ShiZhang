@@ -30,6 +30,8 @@ object IslandNotifier {
 
     private const val CHANNEL_ID = "shizhang_island"
     private const val ID_BASE = 7100
+    /** 岛展开态「编辑」按钮的 Action key，与 JSON 里 hintInfo.actionInfo.action 对应 */
+    private const val ACTION_EDIT = "miui.focus.action_shizhang_edit"
     private const val LOG_TAG = "shizhang_island"
 
     // ── 对外 API ──
@@ -68,6 +70,21 @@ object IslandNotifier {
             put("business", "shizhang_ledger")
             put("ticker", "$description $amount")
             put("tickerPic", "miui.focus.pic_app")
+            // 展开态内容（官方文档「通知内容数据」）：同时用于焦点通知卡片与岛展开态。
+            // 缺这一段时岛只有摘要态，点开是空的，无法放「编辑」按钮。
+            put("baseInfo", JSONObject().apply {
+                put("title", description)          // 主文本：已记一笔
+                put("content", "$category $amount") // 次要文本：分类 ¥金额
+                put("colorTitle", "#FF6B00")       // 高亮色（拾账主题橙）
+                put("type", 2)
+            })
+            put("hintInfo", JSONObject().apply {
+                put("type", 1)
+                put("title", "点击编辑")
+                put("actionInfo", JSONObject().apply {
+                    put("action", ACTION_EDIT)     // 对应 miui.focus.actions 里的 key
+                })
+            })
             put("param_island", JSONObject().apply {
                 put("islandProperty", 1)
 
@@ -168,7 +185,11 @@ object IslandNotifier {
     //  通用 extras
     // ══════════════════════════════════════════════════════════
 
-    private fun buildExtras(paramJson: String, context: Context): android.os.Bundle {
+    private fun buildExtras(
+        paramJson: String,
+        context: Context,
+        editIntent: PendingIntent? = null,
+    ): android.os.Bundle {
         val appIcon = android.graphics.drawable.Icon.createWithResource(context, R.mipmap.ic_launcher)
         val pics = android.os.Bundle().apply {
             putParcelable("miui.focus.pic_icon_main", appIcon)
@@ -177,6 +198,16 @@ object IslandNotifier {
         return android.os.Bundle().apply {
             putString("miui.focus.param", paramJson)
             putBundle("miui.focus.pics", pics)
+            // 展开态「编辑」按钮：官方文档 miui.focus.actions，key 必须与 JSON 里
+            // hintInfo.actionInfo.action 一致。用 Notification.Action + getActivity 一步进编辑页。
+            if (editIntent != null) {
+                val editAction = Notification.Action.Builder(
+                    appIcon, "编辑账单", editIntent,
+                ).build()
+                putBundle("miui.focus.actions", android.os.Bundle().apply {
+                    putParcelable(ACTION_EDIT, editAction)
+                })
+            }
         }
     }
 
@@ -244,7 +275,7 @@ object IslandNotifier {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true).setShowWhen(false)
             .setContentIntent(contentIntent)
-            .addExtras(buildExtras(buildLedgerFocusParam(amount, category, title), context))
+            .addExtras(buildExtras(buildLedgerFocusParam(amount, category, title), context, contentIntent))
             .build()
         nm.notify(LEDGER_ID, n)
 

@@ -29,6 +29,9 @@ object LiveUpdateNotifier {
     private const val ID_BASE = 7100
     // 与 IslandNotifier 的 PROGRESS_ID(=ID_BASE+9000) 区分，避免 dismissProgress 误伤
     private const val PROGRESS_ID = ID_BASE + 9003
+    // 结果独立 ID：进度与结果分开，避免 dismissProgress 的 cancel 与结果的 notify 争抢同一 slot
+    // （曾导致「已记一笔」偶尔不上岛）
+    private const val LEDGER_ID = ID_BASE + 9004
 
     private const val PROGRESS_TIMEOUT_MS = 120_000L
     private val progressHandler = Handler(Looper.getMainLooper())
@@ -40,12 +43,12 @@ object LiveUpdateNotifier {
     }
 
     // 记账结果上岛后短暂停留即收起，避免长期占通知
-    private const val LEDGER_TIMEOUT_MS = 6_000L
+    private const val LEDGER_TIMEOUT_MS = 10_000L
     private val ledgerHandler = Handler(Looper.getMainLooper())
     private var ledgerCtx: Context? = null
     private val ledgerAutoDismiss = Runnable {
         ledgerCtx?.let { ctx ->
-            runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(PROGRESS_ID) }
+            runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(LEDGER_ID) }
         }
     }
 
@@ -59,6 +62,12 @@ object LiveUpdateNotifier {
             .setOngoing(true)
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
+            // 展开态的 app 图标：setSmallIcon 只进状态栏，展开态的应用图标靠 largeIcon
+            .setLargeIcon(
+                android.graphics.BitmapFactory.decodeResource(
+                    context.resources, R.mipmap.ic_launcher,
+                )
+            )
             .setProgress(0, 0, true) // 不确定进度（indeterminate）
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
 
@@ -74,6 +83,10 @@ object LiveUpdateNotifier {
     fun dismissProgress(context: Context) {
         progressHandler.removeCallbacks(progressAutoDismiss)
         progressCtx = null
+        // 只清进度岛，**绝不能清 LEDGER_ID**：
+        // 截图识别成功后 stopSelf() → onDestroy() 会调 dismissProgress，
+        // 若这里 cancel 结果岛，就会把刚发出的「已记一笔」清掉 → 偶发不上岛。
+        // 结果岛有自己的 5s 超时（ledgerAutoDismiss）负责收起。
         context.getSystemService(NotificationManager::class.java).cancel(PROGRESS_ID)
     }
 
@@ -84,7 +97,9 @@ object LiveUpdateNotifier {
     fun notifyLedger(context: Context, title: String, body: String, txnId: String? = null) {
         IslandNotifier.ensureChannel(context)
         val nm = context.getSystemService(NotificationManager::class.java)
-        // 清掉可能存在的进度残留（含其超时计时器），避免结果被旧计时器误清
+        // 清掉进度的超时计时器 + 进度通知本体。
+        // 关键：结果改用独立的 LEDGER_ID，不再 notify 到 PROGRESS_ID——
+        // 原先 cancel(PROGRESS_ID) 后立刻 notify 同一 ID，推广通知状态下偶发被系统丢弃 → 结果不上岛。
         progressHandler.removeCallbacks(progressAutoDismiss)
         progressCtx = null
         nm.cancel(PROGRESS_ID)
@@ -97,17 +112,29 @@ object LiveUpdateNotifier {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // 胶囊摘要态只显示 contentTitle，金额才是此刻最关键的信息；
+        // 「已记一笔」+ 分类放到 contentText，展开态（下拉/通知栏）里看得到。
+        // body 形如 "其他 ¥6.0"（多笔为 "共 ¥XX.XX"），取最后一段即金额。
+        val amount = body.substringAfterLast(" ", body)
+        val detail = listOf(title, body.substringBeforeLast(" ", "").trim())
+            .filter { it.isNotBlank() && it != "共" }
+            .joinToString(" · ")
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(amount)
+            .setContentText(detail)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
             .setContentIntent(contentIntent)
+            .setLargeIcon(
+                android.graphics.BitmapFactory.decodeResource(
+                    context.resources, R.mipmap.ic_launcher,
+                )
+            )
 
         requestPromoted(builder)
-        nm.notify(PROGRESS_ID, builder.build())
+        nm.notify(LEDGER_ID, builder.build())
 
         // 记账结果短暂停留后自动收起
         ledgerCtx = context.applicationContext
