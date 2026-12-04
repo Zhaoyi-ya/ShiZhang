@@ -1,7 +1,12 @@
 package com.zhaoyi.shizhang.ui
 
+import android.content.SharedPreferences
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,12 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.rememberHazeState
@@ -38,14 +46,26 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import com.zhaoyi.shizhang.backup.WebDavAutoFailure
 import com.zhaoyi.shizhang.backup.WebDavBackupWorker
+import com.zhaoyi.shizhang.backup.WebDavBackupWorker.Companion.KEY_AUTO_BACKUP_FAILURE
+import com.zhaoyi.shizhang.backup.WebDavBackupWorker.Companion.KEY_LAST_SYNC
+import com.zhaoyi.shizhang.backup.WebDavBackupWorker.Companion.KEY_LAST_SYNC_DESTINATION
+import com.zhaoyi.shizhang.backup.WebDavBackupWorker.Companion.KEY_LAST_SYNC_URL
+import com.zhaoyi.shizhang.backup.WebDavBackupWorker.Companion.KEY_UPLOAD_MODE
+import com.zhaoyi.shizhang.backup.WebDavBackupWorker.Companion.MAX_KEEP
+import com.zhaoyi.shizhang.backup.pruneOldWebDavBackups
+import com.zhaoyi.shizhang.backup.readWebDavBackupHistory
+import com.zhaoyi.shizhang.backup.recordWebDavBackupSuccess
+import com.zhaoyi.shizhang.backup.webDavBackupDestination
+import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
@@ -61,17 +81,23 @@ import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.*
+import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.zhaoyi.shizhang.Prefs
 import com.zhaoyi.shizhang.data.AppDatabase
 import com.zhaoyi.shizhang.data.BackupCrypto
 import com.zhaoyi.shizhang.data.BillBackupJson
 import com.zhaoyi.shizhang.data.WebDavClient
+import com.zhaoyi.shizhang.data.WebDavUploadMode
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private const val KEY_URL = "webdav_url"
 private const val KEY_USER = "webdav_user"
@@ -81,15 +107,9 @@ private const val KEY_PASS = "webdav_password"
 private const val KEY_ENCRYPT_PASS = "webdav_encrypt_password"
 private enum class ConnState { UNCONFIGURED, CHECKING, CONNECTED, FAILED }
 
-private const val KEY_LAST_SYNC = "webdav_last_sync"
 private const val KEY_AUTO = "webdav_auto_enabled"
 private const val KEY_PERIOD_DAYS = "webdav_period_days"
-
-/** 远端保留的备份份数：数据只有几十 KB，留宽松些，避免坏副本把旧好副本顶掉 */
-private const val MAX_KEEP = 30
-
-/** 前台连通性探测间隔（毫秒） */
-private const val PROBE_INTERVAL_MS = 3000L
+private val webDavUploadLabels = listOf("标准 WebDAV", "OpenList Stream")
 
 /**
  * WebDAV 备份页。
@@ -103,6 +123,7 @@ private const val PROBE_INTERVAL_MS = 3000L
 @Composable
 fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val ctx = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val prefs = remember { Prefs.get(ctx, Prefs.Category.GENERAL) }
 
@@ -117,22 +138,43 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     var url by remember { mutableStateOf(prefs.getString(KEY_URL, "") ?: "") }
     var user by remember { mutableStateOf(prefs.getString(KEY_USER, "") ?: "") }
     var dir by remember { mutableStateOf(prefs.getString(KEY_DIR, WebDavBackupWorker.DEFAULT_DIR) ?: WebDavBackupWorker.DEFAULT_DIR) }
+    var uploadMode by remember { mutableStateOf(WebDavUploadMode.fromPreference(prefs.getString(KEY_UPLOAD_MODE, null))) }
     var trustAll by remember { mutableStateOf(prefs.getBoolean(KEY_TRUST, false)) }
     var password by remember { mutableStateOf(prefs.getString(KEY_PASS, "") ?: "") }
     var encryptPass by remember { mutableStateOf(prefs.getString(KEY_ENCRYPT_PASS, "") ?: "") }
-    var lastSync by remember { mutableStateOf(prefs.getLong(KEY_LAST_SYNC, 0L)) }
     var autoBackup by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO, false)) }
     var periodDays by remember { mutableStateOf(prefs.getInt(KEY_PERIOD_DAYS, 1)) }
 
+    val destination = remember(url, user, dir) { webDavBackupDestination(url, user, dir) }
+    var backupHistory by remember(prefs) { mutableStateOf(readWebDavBackupHistory(prefs)) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                KEY_LAST_SYNC, KEY_LAST_SYNC_URL, KEY_LAST_SYNC_DESTINATION, KEY_AUTO_BACKUP_FAILURE ->
+                    backupHistory = readWebDavBackupHistory(prefs)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        backupHistory = readWebDavBackupHistory(prefs)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    val configured = url.isNotBlank() && password.isNotBlank()
     var showConfig by remember { mutableStateOf(false) }
+    var backupOptionsExpanded by remember { mutableStateOf(false) }
     var showRestore by remember { mutableStateOf(false) }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var files by remember { mutableStateOf<List<WebDavClient.RemoteFile>>(emptyList()) }
-    // 真实连通性：前台每 3 秒静默探测，服务状态变化即时反映，不依赖"是否填了地址"
-    var conn by remember { mutableStateOf(ConnState.UNCONFIGURED) }
-    var connError by remember { mutableStateOf<String?>(null) }
+    val webDavClient = remember(url, user, password, trustAll, uploadMode) {
+        WebDavClient(url, user, password, trustAll, uploadMode)
+    }
+    var connectionRefresh by remember { mutableIntStateOf(0) }
+    var conn by remember(webDavClient, dir) {
+        mutableStateOf(if (configured) ConnState.CHECKING else ConnState.UNCONFIGURED)
+    }
+    var connError by remember(webDavClient, dir) { mutableStateOf<String?>(null) }
 
     // 弹窗内的临时编辑态：取消即丢弃，不污染已保存的配置
     var editUrl by remember { mutableStateOf("") }
@@ -140,6 +182,8 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     var editPass by remember { mutableStateOf("") }
     var editDir by remember { mutableStateOf("") }
     var editTrust by remember { mutableStateOf(false) }
+    var editUploadMode by remember { mutableStateOf(WebDavUploadMode.STANDARD) }
+    var configError by remember { mutableStateOf<String?>(null) }
     var showEncrypt by remember { mutableStateOf(false) }
     var editEncryptPass by remember { mutableStateOf("") }
     // 恢复单个加密备份时的独立密码流程（与「加密设置」里用于上传的密码完全解耦）
@@ -151,36 +195,14 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     var hasRollback by remember { mutableStateOf(false) }
     var showRollback by remember { mutableStateOf(false) }
 
-    val configured = url.isNotBlank() && password.isNotBlank()
     val periodLabels = listOf("每天", "每 3 天", "每周", "每两周", "每月")
     val periodKeys = listOf(1, 3, 7, 14, 30)
     val periodIdx = periodKeys.indexOf(periodDays).coerceAtLeast(0)
 
-    fun client(): WebDavClient = WebDavClient(url.trim(), user.trim(), password, trustAll)
-
-    /** 探测一次连通性。silent=true 时不切「检测中」，供后台静默刷新用，避免绿点每轮闪烁 */
-    fun probe(silent: Boolean = false) = scope.launch {
-        if (!configured) {
-            conn = ConnState.UNCONFIGURED
-            connError = null
-            return@launch
-        }
-        if (!silent) conn = ConnState.CHECKING
-        client().test()
-            .onSuccess {
-                conn = ConnState.CONNECTED
-                connError = null
-            }
-            .onFailure {
-                conn = ConnState.FAILED
-                connError = it.message ?: "未知错误"
-            }
-    }
-
-    // 前台持续探测：resume 立即探一次，之后每 3 秒静默刷新；切后台暂停，省电省流量。
-    // key 带上全部连接参数：配置一改，循环立刻用新地址/密码重探。
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumed by remember { mutableStateOf(true) }
+    var resumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -192,13 +214,15 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(resumed, url, user, password, dir, trustAll) {
-        if (!resumed) return@LaunchedEffect
-        var first = true
-        while (true) {
-            if (first) { probe().join(); first = false }
-            else { probe(silent = true).join() }
-            delay(PROBE_INTERVAL_MS)
+    LaunchedEffect(resumed, webDavClient, dir, connectionRefresh) {
+        if (!resumed || !configured) return@LaunchedEffect
+        conn = ConnState.CHECKING
+        connError = null
+        webDavClient.test().onSuccess {
+            conn = ConnState.CONNECTED
+        }.onFailure {
+            conn = ConnState.FAILED
+            connError = it.message ?: "未知错误"
         }
     }
 
@@ -225,27 +249,55 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
         editPass = password
         editDir = dir
         editTrust = trustAll
+        editUploadMode = uploadMode
+        configError = null
+        backupOptionsExpanded = false
         showConfig = true
     }
 
     fun saveConfig() {
+        if (editUrl.isNotBlank()) {
+            configError = WebDavClient.validateAddress(editUrl, editUploadMode)
+            if (configError != null) return
+        }
+        if (editDir.trim().split('/').any { it == "." || it == ".." }) {
+            focusManager.clearFocus()
+            backupOptionsExpanded = true
+            configError = "远端目录不能包含 . 或 .."
+            return
+        }
+        val previousUrl = url
         url = editUrl.trim()
         user = editUser.trim()
         dir = editDir.trim().ifBlank { WebDavBackupWorker.DEFAULT_DIR }
         trustAll = editTrust
+        uploadMode = editUploadMode
         password = editPass
+        val updatedDestination = webDavBackupDestination(url, user, dir)
+        val currentHistory = readWebDavBackupHistory(prefs)
         prefs.edit()
             .putString(KEY_URL, url)
             .putString(KEY_USER, user)
             .putString(KEY_DIR, dir)
             .putBoolean(KEY_TRUST, trustAll)
+            .putString(KEY_UPLOAD_MODE, uploadMode.name)
             .putString(KEY_PASS, password)
+            .apply {
+                if (destination != updatedDestination && previousUrl.isNotBlank() &&
+                    currentHistory.lastSuccessDestination == null &&
+                    currentHistory.lastSuccessMatches(previousUrl, destination)
+                ) {
+                    putString(KEY_LAST_SYNC_URL, previousUrl)
+                    putString(KEY_LAST_SYNC_DESTINATION, destination)
+                }
+            }
             .apply()
+        focusManager.clearFocus()
         showConfig = false
         status = null
+        connectionRefresh++
         // 配置变化后重新按最新参数排期
         WebDavBackupWorker.schedule(ctx, autoBackup, periodDays)
-        probe()
     }
 
     fun fail(e: Throwable) {
@@ -262,31 +314,24 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
 
     fun doBackup() = scope.launch {
         if (!configured) { fail(IllegalStateException("请先在「服务器」里填写地址与密码")); return@launch }
+        val backupUrl = url
+        val backupDir = dir
+        val backupPassword = encryptPass
         busy = true; status = "正在备份…"
         runCatching {
             val dao = AppDatabase.getInstance(ctx).transactionDao()
             val txns = dao.getAllList()
             val json = BillBackupJson.export(txns)
-            val enc = encryptPass.isNotBlank()
+            val enc = backupPassword.isNotBlank()
             // PBKDF2 派生较重，放 IO 线程
             val out = withContext(Dispatchers.IO) {
-                if (enc) BackupCrypto.encrypt(json, encryptPass) else json
+                if (enc) BackupCrypto.encrypt(json, backupPassword) else json
             }
             val name = BillBackupJson.fileName(System.currentTimeMillis(), enc)
-            val c = client()
-            c.ensureDir(dir).getOrThrow()
-            c.upload(dir, name, out).getOrThrow()
-            // 清理只针对自己命名的旧文件，失败不影响备份结果
-            runCatching {
-                c.list(dir).getOrNull()
-                    ?.filter { BillBackupJson.isOwnBackup(it.name) }
-                    ?.sortedByDescending { it.name }
-                    ?.drop(MAX_KEEP)
-                    ?.forEach { c.delete(dir, it.name) }
-            }
-            val now = System.currentTimeMillis()
-            lastSync = now
-            prefs.edit().putLong(KEY_LAST_SYNC, now).apply()
+            webDavClient.ensureDir(backupDir).getOrThrow()
+            webDavClient.upload(backupDir, name, out).getOrThrow()
+            recordWebDavBackupSuccess(prefs, backupUrl, destination)
+            pruneOldWebDavBackups(webDavClient, backupDir)
             "已备份 $name（${txns.size} 条）"
         }.onSuccess { status = it }
             .onFailure { fail(it) }
@@ -296,10 +341,10 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     fun loadList() = scope.launch {
         if (!configured) { fail(IllegalStateException("请先在「服务器」里填写地址与密码")); return@launch }
         busy = true; status = "正在读取云端…"
-        client().list(dir)
+        webDavClient.list(dir)
             .onSuccess {
                 files = it.filter { f -> BillBackupJson.isRestorableBackup(f.name) }
-                    .sortedByDescending { f -> f.name.substringAfter('-') }
+                    .sortedByDescending { f -> BillBackupJson.fileOrderKey(f.name) }
                 status = if (files.isEmpty()) "云端还没有备份" else "共 ${files.size} 份备份"
                 if (files.isNotEmpty()) { selectedFile = null; showRestore = true }
             }
@@ -343,7 +388,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
             // 明文：直接下载并恢复
             busy = true; status = "正在恢复…"
             runCatching {
-                val remote = client().download(dir, name).getOrThrow()
+                val remote = webDavClient.download(dir, name).getOrThrow()
                 applyRestore(remote)
             }.onSuccess { status = it; showRestore = false; selectedFile = null }
                 .onFailure { fail(it) }
@@ -352,7 +397,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
             // 加密：先下载到本地，再弹密码框单独输入该文件的密码
             busy = true; status = "正在下载…"
             runCatching {
-                val remote = client().download(dir, name).getOrThrow()
+                val remote = webDavClient.download(dir, name).getOrThrow()
                 val f = pendingFile()
                 withContext(Dispatchers.IO) { f.writeText(remote) }
                 pendingEncName = name
@@ -407,7 +452,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                             onClick = onBack,
                             backdrop = backdrop,
                             scrolled = scrollBehavior.state.collapsedFraction > 0.01f,
-                        ) { Icon(MiuixIcons.ChevronBackward, "返回") }
+                        ) { Icon(AppIcons.ChevronBackward, "返回") }
                     },
                 )
             }
@@ -420,7 +465,9 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    overscrollEffect = null,
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
@@ -428,77 +475,18 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                         bottom = 12.dp,
                     ),
                 ) {
-                    // ---- 状态卡：与主页 SummaryCard 同款 ----
                     item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 16.dp,
-                            insideMargin = PaddingValues(vertical = 20.dp, horizontal = 16.dp),
-                            colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
-                            pressFeedbackType = PressFeedbackType.Tilt,
-                            onClick = { probe() },
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    // 绿=连通，黄=检测中，红=未配置/连接失败
-                                    Box(
-                                        Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                when (conn) {
-                                                    ConnState.CONNECTED -> Color(0xFF34C759)
-                                                    ConnState.CHECKING -> Color(0xFFFF9F0A)
-                                                    else -> Color(0xFFFF3B30)
-                                                }
-                                            ),
-                                    )
-                                    Text(
-                                        text = when (conn) {
-                                            ConnState.CONNECTED -> "已连接"
-                                            ConnState.CHECKING -> "检测中…"
-                                            ConnState.FAILED -> "连接失败"
-                                            ConnState.UNCONFIGURED -> "未连接"
-                                        },
-                                        style = MiuixTheme.textStyles.title3,
-                                        color = MiuixTheme.colorScheme.onBackground,
-                                    )
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = if (conn == ConnState.UNCONFIGURED) "还没有配置服务器" else hostOf(url),
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                                if (conn == ConnState.FAILED && !connError.isNullOrBlank()) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = connError!!,
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = Color(0xFFFF3B30),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = if (lastSync > 0) {
-                                        "上次备份于 " + java.text.SimpleDateFormat(
-                                            "yyyy-MM-dd HH:mm:ss", java.util.Locale.US
-                                        ).format(java.util.Date(lastSync))
-                                    } else {
-                                        "尚未备份过"
-                                    },
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                )
-                            }
-                        }
+                        val backupIsForCurrentServer = backupHistory.lastSuccessMatches(url, destination)
+                        WebDavStatusCard(
+                            connection = conn,
+                            serverUrl = url,
+                            connectionError = connError,
+                            lastBackupAt = if (backupIsForCurrentServer) backupHistory.lastSuccessAt else 0L,
+                            automaticFailure = backupHistory.automaticFailure?.takeIf {
+                                configured && autoBackup && it.destination == destination
+                            },
+                            onClick = { if (configured && conn != ConnState.CHECKING) connectionRefresh++ },
+                        )
                         Spacer(Modifier.height(12.dp))
                     }
 
@@ -590,61 +578,110 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                 )
             }
 
-    // 服务器配置弹窗：与 MiMo 登录保持同一形态（必须在 Scaffold content 内）
     GlassDialog(
         show = showConfig,
         backdrop = backdrop,
         title = "WebDAV 服务器",
-        summary = "密码以明文存在本地，与地址、用户名一起保存",
         onDismissRequest = { showConfig = false },
-        content = {
-            TextField(
-                value = editUrl,
-                onValueChange = { editUrl = it },
-                label = "服务器地址",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                colors = TextFieldDefaults.textFieldColors(backgroundColor = fieldBackground()),
-            )
-            TextField(
-                value = editUser,
-                onValueChange = { editUser = it },
-                label = "用户名",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                colors = TextFieldDefaults.textFieldColors(backgroundColor = fieldBackground()),
-            )
-            TextField(
-                value = editPass,
-                onValueChange = { editPass = it },
-                label = "密码",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                colors = TextFieldDefaults.textFieldColors(backgroundColor = fieldBackground()),
-            )
-            TextField(
-                value = editDir,
-                onValueChange = { editDir = it },
-                label = "远端目录",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                colors = TextFieldDefaults.textFieldColors(backgroundColor = fieldBackground()),
-            )
-            SwitchPreference(
-                title = "信任自签证书",
-                summary = "群晖 / 绿联等 NAS 的 HTTPS 证书通常不受系统信任",
-                checked = editTrust,
-                onCheckedChange = { editTrust = it },
-            )
-            Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    ) {
+        Column {
+            Column(
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val fieldColors = TextFieldDefaults.textFieldColors(backgroundColor = fieldBackground())
+                val hintStyle = MiuixTheme.textStyles.footnote2
+                val hintColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+
+                TextField(
+                    value = editUrl,
+                    onValueChange = { editUrl = it; configError = null },
+                    label = "服务器地址",
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors,
+                )
+                TextField(
+                    value = editUser,
+                    onValueChange = { editUser = it },
+                    label = "用户名",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors,
+                )
+                TextField(
+                    value = editPass,
+                    onValueChange = { editPass = it },
+                    label = "密码",
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors,
+                )
+                Text("密码以明文保存在本机。", style = hintStyle, color = hintColor)
+                ExpandablePreferenceCard(
+                    title = "备份选项",
+                    summary = webDavUploadLabels[editUploadMode.ordinal],
+                    expanded = backupOptionsExpanded,
+                    onExpandedChange = {
+                        focusManager.clearFocus()
+                        backupOptionsExpanded = it
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextField(
+                            value = editDir,
+                            onValueChange = { editDir = it; configError = null },
+                            label = "远端目录",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = TextFieldDefaults.textFieldColors(),
+                        )
+                        Text("填 / 使用服务器地址所在目录。", style = hintStyle, color = hintColor)
+                        Text("上传方式", style = MiuixTheme.textStyles.footnote1)
+                        GlassSegmentedTabRow(
+                            tabs = webDavUploadLabels,
+                            selectedIndex = editUploadMode.ordinal,
+                            onSelect = { index ->
+                                editUploadMode = WebDavUploadMode.entries[index]
+                                configError = null
+                            },
+                            backdrop = backdrop,
+                            modifier = Modifier.fillMaxWidth(),
+                            surfaceAlpha = 0f,
+                            shadow = null,
+                        )
+                        if (editUploadMode == WebDavUploadMode.OPENLIST_STREAM) {
+                            Text("地址须包含 /dav/。上传时关闭尝试秒传。", style = hintStyle, color = hintColor)
+                        }
+                        if (editUrl.trim().startsWith("https://", ignoreCase = true)) {
+                            SwitchPreference(
+                                title = "信任自签证书",
+                                checked = editTrust,
+                                onCheckedChange = { editTrust = it },
+                                insideMargin = PaddingValues(vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                configError?.let { message ->
+                    Text(message, style = hintStyle, color = MiuixTheme.colorScheme.error)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(
                     text = "取消",
                     onClick = { showConfig = false },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColors(color = fieldBackground()),
                 )
-                Spacer(Modifier.width(20.dp))
                 TextButton(
                     text = "保存",
                     onClick = { saveConfig() },
@@ -652,9 +689,8 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
             }
-            Spacer(Modifier.height(4.dp))
-        },
-    )
+        }
+    }
 
     // 加密设置弹窗：套用配置服务端同一形态
     GlassDialog(
@@ -772,7 +808,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
         title = "云端备份（${files.size}）",
         startAction = {
             IconButton(onClick = { showRestore = false }, modifier = Modifier.size(40.dp)) {
-                Icon(MiuixIcons.Light.Close, "关闭", tint = MiuixTheme.colorScheme.onBackground)
+                Icon(AppIcons.LightClose, "关闭", tint = MiuixTheme.colorScheme.onBackground)
             }
         },
         endAction = {
@@ -783,7 +819,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                 enabled = canRestore,
             ) {
                 Icon(
-                    MiuixIcons.Light.Ok,
+                    AppIcons.LightOk,
                     "恢复",
                     tint = MiuixTheme.colorScheme.onBackground.copy(alpha = if (canRestore) 1f else 0.3f),
                 )
@@ -824,7 +860,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                             if (BillBackupJson.isEncrypted(f.name)) {
                                 Spacer(Modifier.width(6.dp))
                                 Icon(
-                                    MiuixIcons.Lock,
+                                    AppIcons.Lock,
                                     "加密备份",
                                     modifier = Modifier.size(18.dp),
                                     tint = MiuixTheme.colorScheme.onBackground,
@@ -855,6 +891,123 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     }
         }
     }
+}
+
+@Composable
+private fun WebDavStatusCard(
+    connection: ConnState,
+    serverUrl: String,
+    connectionError: String?,
+    lastBackupAt: Long,
+    automaticFailure: WebDavAutoFailure?,
+    onClick: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val textStyles = MiuixTheme.textStyles
+    val (statusLabel, badgeBackground, badgeForeground) = when (connection) {
+        ConnState.CONNECTED -> Triple("已连接", colors.primaryContainer, colors.onPrimaryContainer)
+        ConnState.CHECKING -> Triple("检测中…", colors.surfaceContainerHigh, colors.onSurfaceContainerHigh)
+        ConnState.FAILED -> Triple("连接失败", colors.errorContainer, colors.onErrorContainer)
+        ConnState.UNCONFIGURED -> Triple("未配置", colors.surfaceContainerHigh, colors.onSurfaceContainerHigh)
+    }
+    val hasBackup = lastBackupAt > 0L && serverUrl.isNotBlank()
+    val summary = when {
+        hasBackup -> "备份已保存到 " + webDavDisplayAddress(serverUrl)
+        connection == ConnState.UNCONFIGURED -> "配置服务器后即可开始备份"
+        else -> "首次备份后将在这里显示时间"
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(16.dp),
+        colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+        pressFeedbackType = PressFeedbackType.Sink,
+        onClick = onClick,
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.size(32.dp)
+                            .background(colors.primaryContainer, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.UploadCloud),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = colors.onPrimaryContainer,
+                        )
+                    }
+                    Text("最近备份", style = textStyles.footnote1, color = colors.onSurfaceContainer)
+                }
+                Badge(containerColor = badgeBackground, contentColor = badgeForeground) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Badge(containerColor = badgeForeground)
+                        Text(statusLabel)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = if (hasBackup) formatWebDavBackupTime(lastBackupAt) else "尚无备份",
+                style = textStyles.title1,
+                color = colors.onSurfaceContainer,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(summary, style = textStyles.footnote1, color = colors.onSurfaceVariantSummary)
+            if (connection == ConnState.FAILED && !connectionError.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(connectionError, style = textStyles.footnote1, color = colors.error)
+            }
+            if (automaticFailure != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "上次自动备份失败 · " + formatWebDavBackupTime(automaticFailure.at),
+                    style = textStyles.footnote1,
+                    color = colors.error,
+                )
+                Text(automaticFailure.message, style = textStyles.footnote2, color = colors.onSurfaceVariantSummary)
+            }
+        }
+    }
+}
+
+private val WebDavBackupClock = DateTimeFormatter.ofPattern("HH:mm")
+private val WebDavBackupDate = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+private val WebDavBackupFullDate = DateTimeFormatter.ofPattern("uuuu年M月d日 HH:mm")
+
+private fun formatWebDavBackupTime(timestamp: Long): String {
+    val backup = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault())
+    val today = LocalDate.now(backup.zone)
+    return when {
+        backup.toLocalDate() == today -> "今天 " + backup.format(WebDavBackupClock)
+        backup.toLocalDate() == today.minusDays(1) -> "昨天 " + backup.format(WebDavBackupClock)
+        backup.year == today.year -> backup.format(WebDavBackupDate)
+        else -> backup.format(WebDavBackupFullDate)
+    }
+}
+
+private fun webDavDisplayAddress(address: String): String {
+    val uri = Uri.parse(address)
+    val authority = uri.encodedAuthority ?: return address.substringBefore('?').substringBefore('#')
+    return uri.buildUpon()
+        .encodedAuthority(authority.substringAfterLast('@'))
+        .clearQuery()
+        .fragment(null)
+        .build().toString()
 }
 
 private fun hostOf(url: String): String =

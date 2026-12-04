@@ -5,8 +5,14 @@ import android.net.Uri
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
+import com.zhaoyi.shizhang.bill.BillBackup
+import com.zhaoyi.shizhang.bill.BillImportException
+import com.zhaoyi.shizhang.bill.BillImporters
+import com.zhaoyi.shizhang.bill.BillPlatform
 import com.zhaoyi.shizhang.data.AppDatabase
 import com.zhaoyi.shizhang.data.Transaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -14,10 +20,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.nio.charset.StandardCharsets
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val tDao = AppDatabase.getInstance(application).transactionDao()
+    private val database = AppDatabase.getInstance(application)
+    private val tDao = database.transactionDao()
 
     // ---- 记账 ----
     val transactions: StateFlow<List<Transaction>> = tDao.getAll()
@@ -68,31 +74,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _importResult = MutableStateFlow<BillImportResult?>(null)
     val importResult: StateFlow<BillImportResult?> = _importResult
 
-    fun importBill(context: Context, uri: Uri, platform: com.zhaoyi.shizhang.bill.BillPlatform) {
+    fun importBill(context: Context, uri: Uri, platform: BillPlatform) {
         viewModelScope.launch(Dispatchers.IO) {
-            val bill = com.zhaoyi.shizhang.bill.BillImporters.parse(context, uri, platform)
-            val existing = tDao.getAllList()
-            val toInsert = com.zhaoyi.shizhang.bill.BillImporters.toTransactions(bill, existing)
-            toInsert.forEach { tDao.insert(it) }
-            val duplicates = bill.transactions.size - toInsert.size
-            _importResult.value = BillImportResult(toInsert.size, bill.skipped + duplicates)
+            _importResult.value = try {
+                val bill = BillImporters.parse(context, uri, platform)
+                database.withTransaction {
+                    val toInsert = BillImporters.toTransactions(bill, tDao.getAllList())
+                    if (toInsert.isNotEmpty()) tDao.insertAll(toInsert)
+                    val duplicates = bill.transactions.size - toInsert.size
+                    BillImportResult(toInsert.size, bill.skipped + duplicates)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: BillImportException) {
+                BillImportResult(0, 0, error = error.message)
+            } catch (_: Exception) {
+                BillImportResult(0, 0, error = "导入账单失败，请检查文件后重试")
+            }
         }
     }
 
     // ---- 导出 ----
 
+    private val _exportMessage = MutableStateFlow<String?>(null)
+    val exportMessage: StateFlow<String?> = _exportMessage
+
     /** 导出全部账单为通用 CSV 到用户选择的 URI（SAF）。 */
     fun exportCsv(context: Context, uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val all = tDao.getAllList()
-            val csv = com.zhaoyi.shizhang.bill.BillBackup.buildCsv(all)
-            context.contentResolver.openOutputStream(uri)?.use { os ->
-                // UTF-8 BOM：让中文 Windows 版 Excel 自动以 UTF-8 打开，避免 GBK 乱码。
-                os.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
-                os.write(csv.toByteArray(StandardCharsets.UTF_8))
+            _exportMessage.value = try {
+                val transactions = tDao.getAllList()
+                BillBackup.writeCsv(transactions) { context.contentResolver.openOutputStream(uri) }
+                "已导出 ${transactions.size} 条账单"
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                "导出失败，请检查保存位置和剩余空间后重试"
             }
         }
     }
+
+    fun clearExportMessage() { _exportMessage.value = null }
 
     fun clearImportResult() { _importResult.value = null }
 

@@ -2,6 +2,7 @@ package com.zhaoyi.shizhang.bill
 
 import com.zhaoyi.shizhang.data.Transaction
 import com.zhaoyi.shizhang.data.TransactionType
+import java.io.OutputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -27,12 +28,21 @@ object BillBackup {
         sb.append("类型,金额,分类,日期,备注\n")
         for (t in transactions) {
             val type = if (t.type == TransactionType.INCOME) "收入" else "支出"
-            val amount = "%.2f".format(t.amount)
+            val amount = "%.2f".format(Locale.US, t.amount)
             val category = t.category.replace(",", "，").replace("\n", " ")
             val date = Instant.ofEpochMilli(t.date).atZone(ZoneId.systemDefault()).format(DATE_FMT)
             val note = (t.note ?: "").replace(",", "，").replace("\n", " ")
             sb.append("$type,$amount,$category,$date,$note\n")
         }
         return sb.toString()
+    }
+
+    fun writeCsv(transactions: List<Transaction>, openOutput: () -> OutputStream?) {
+        val csv = buildCsv(transactions).toByteArray(Charsets.UTF_8)
+        checkNotNull(openOutput()).use { output ->
+            // UTF-8 BOM 供 Excel 正确识别中文。
+            output.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+            output.write(csv)
+        }
     }
 }

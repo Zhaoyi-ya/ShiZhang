@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import com.zhaoyi.shizhang.MainActivity
 import com.zhaoyi.shizhang.R
 import org.json.JSONObject
@@ -32,7 +31,6 @@ object IslandNotifier {
     private const val ID_BASE = 7100
     /** 岛展开态「编辑」按钮的 Action key，与 JSON 里 hintInfo.actionInfo.action 对应 */
     private const val ACTION_EDIT = "miui.focus.action_shizhang_edit"
-    private const val LOG_TAG = "shizhang_island"
 
     // ── 对外 API ──
 
@@ -129,7 +127,6 @@ object IslandNotifier {
                 })
             })
         }).toString()
-        Log.d(LOG_TAG, "focusParam(ledger)=$param")
         return param
     }
 
@@ -177,7 +174,6 @@ object IslandNotifier {
                 })
             })
         }).toString()
-        Log.d(LOG_TAG, "focusParam(progress)=$param")
         return param
     }
 

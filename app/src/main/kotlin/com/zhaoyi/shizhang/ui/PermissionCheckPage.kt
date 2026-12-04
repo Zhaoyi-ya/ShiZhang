@@ -54,9 +54,6 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -92,6 +89,7 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     var batteryIgnored by remember { mutableStateOf(isIgnoringBattery(context)) }
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
     var shizukuGranted by remember { mutableStateOf(CaptureHelper.shizukuReady()) }
+    var highPriv by remember { mutableStateOf(shizukuGranted) }
     var accessibilityOn by remember { mutableStateOf(AccessibilityShortcutConfigurator.isConfigured(context)) }
 
     LaunchedEffect(recheck) {
@@ -99,9 +97,8 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
         notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
         shizukuGranted = CaptureHelper.shizukuReady()
         accessibilityOn = AccessibilityShortcutConfigurator.isConfigured(context)
+        highPriv = shizukuGranted || CaptureHelper.preferredMode() == CaptureHelper.CAPTURE_ROOT
     }
-
-    val highPriv = CaptureHelper.shizukuReady() || CaptureHelper.hasRoot()
 
     Scaffold(
         topBar = {
@@ -124,7 +121,7 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                             // 与 Miuix 一致：只要标题栏开始折叠就给按钮加背景，
                             // 与内容能否撑满一页无关
                             scrolled = scrollBehavior.state.collapsedFraction > 0.01f,
-                        ) { Icon(MiuixIcons.ChevronBackward, "返回") }
+                        ) { Icon(AppIcons.ChevronBackward, "返回") }
                     },
                 )
             }
@@ -239,7 +236,7 @@ private fun PermissionRow(
                 )
             } else {
                 Image(
-                    imageVector = MiuixIcons.Basic.ArrowRight,
+                    imageVector = AppIcons.PreferenceArrow,
                     contentDescription = null,
                     colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantActions),
                     modifier = Modifier

@@ -1,5 +1,6 @@
 package com.zhaoyi.shizhang.ui
 
+import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -26,12 +27,6 @@ import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.SettingsFill
-import top.yukonga.miuix.kmp.icon.glass.Ai
-import top.yukonga.miuix.kmp.icon.glass.AppData
-import top.yukonga.miuix.kmp.icon.glass.AfterSalesPolicy
-import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -50,14 +45,13 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-// 页面路由：复用 Miuix 示例 app 的 navigation3 模式，关于页做成独立的 Scene，
+// 页面路由：各二级页使用独立的 Miuix Nav 条目，
 // 由 NavDisplay 负责带层级（背景页退 1/4 + 变暗）的推入/退出动画。
 private sealed interface ScreenRoute : NavKey
 private data object ScreenMain : ScreenRoute
 private data object ScreenAbout : ScreenRoute
 private data object ScreenLicense : ScreenRoute
 private data object ScreenPermissionCheck : ScreenRoute
-private data object ScreenNotifySettings : ScreenRoute
 private data object ScreenWebDav : ScreenRoute
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class)
@@ -76,6 +70,7 @@ fun MainScreen(
     val searchHazeState = rememberHazeState()
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
+    var sharedBillPhoto by remember { mutableStateOf<Uri?>(null) }
     val prefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
     var islandMode by remember { mutableStateOf(prefs.getString("island_mode", "xiaomi") ?: "xiaomi") }
     val onIslandModeChange: (String) -> Unit = { v ->
@@ -124,44 +119,49 @@ fun MainScreen(
         }
     }
 
-    val genPrefs = remember { Prefs.get(context, Prefs.Category.GENERAL) }
-
-    // ---- 通知点击 ----
-    LaunchedEffect(Unit) {
-        AppLaunchRequests.requests.collect { req ->
-                when (req) {
-                    is AppLaunchRequests.OpenEditTxn -> {
-                        // 切到记账页并打开对应账单的编辑面板
-                        switchTo(0)
-                        pendingEditTxnId = req.txnId
-                    }
-                }
-        }
-    }
-
     // ---- 多选状态（记账） ----
     var ledgerMultiSelect by remember { mutableStateOf(false) }
     var ledgerSelected = remember { mutableStateListOf<String>() }
 
-    // ---- 页面导航栈：直接用 Miuix 0.9.4 的 NavDisplay（top.yukonga.miuix.kmp.nav）----
+    // ---- Miuix Nav 页面导航栈 ----
     val backStack = remember { mutableStateListOf<NavKey>(ScreenMain) }
+    LaunchedEffect(Unit) {
+        AppLaunchRequests.requests.collect { request ->
+            when (request) {
+                is AppLaunchRequests.OpenEditTxn -> {
+                    switchTo(0)
+                    pendingEditTxnId = request.txnId
+                }
+                is AppLaunchRequests.OpenSharedImage -> {
+                    searchOpen = false
+                    ledgerMultiSelect = false
+                    ledgerSelected.clear()
+                    backStack.removeAll { it != ScreenMain }
+                    sharedBillPhoto = request.uri
+                    switchTo(0)
+                }
+            }
+        }
+    }
     // 「问问」页是否要接收可见性事件：只在页面停稳、且确实切到/切离第 2 页时才变化，
     // 避免把 pagerState.currentPage 直接塞进 pager content（滚动中每帧都读，造成整页重组）。
     val settledPage by remember { derivedStateOf { pagerState.settledPage } }
-    val popAbout: () -> Unit = {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    val surfaceColor = MiuixTheme.colorScheme.surface
+    val homeBackdrop = rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
+    val pickBillPhoto = rememberBillPhotoPicker(
+        backdrop = homeBackdrop,
+        canReview = settledPage == 0 && selectedTab == 0 && !searchOpen && !showAddTransaction &&
+            backStack.lastOrNull() == ScreenMain,
+        insert = viewModel::insertNow,
+        sharedImage = sharedBillPhoto,
+        onSharedImageHandled = { if (sharedBillPhoto == it) sharedBillPhoto = null },
+    )
+    fun pushPage(from: ScreenRoute, destination: ScreenRoute) {
+        if (backStack.lastOrNull() == from) backStack.add(destination)
     }
-    val popLicense: () -> Unit = {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-    }
-    val popPermissionCheck: () -> Unit = {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-    }
-    val popNotifySettings: () -> Unit = {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-    }
-    val popWebDav: () -> Unit = {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+
+    fun popPage(page: ScreenRoute) {
+        if (backStack.size > 1 && backStack.last() == page) backStack.removeAt(backStack.lastIndex)
     }
 
     NavDisplay(
@@ -169,11 +169,7 @@ fun MainScreen(
         onBack = {
             when {
                 ledgerMultiSelect -> { ledgerMultiSelect = false; ledgerSelected.clear() }
-                backStack.size > 1 && backStack.last() is ScreenAbout -> popAbout()
-                backStack.size > 1 && backStack.last() is ScreenLicense -> popLicense()
-                backStack.size > 1 && backStack.last() is ScreenPermissionCheck -> popPermissionCheck()
-                backStack.size > 1 && backStack.last() is ScreenNotifySettings -> popNotifySettings()
-                backStack.size > 1 && backStack.last() is ScreenWebDav -> popWebDav()
+                backStack.size > 1 -> backStack.removeAt(backStack.lastIndex)
                 else -> (context as? android.app.Activity)?.finish()
             }
         },
@@ -181,11 +177,6 @@ fun MainScreen(
         effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
     ) {
         entry<ScreenMain> {
-                val surfaceColor = MiuixTheme.colorScheme.surface
-                val homeBackdrop = rememberLayerBackdrop {
-                    drawRect(surfaceColor)
-                    drawContent()
-                }
                 val blurActive = isRuntimeShaderSupported()
                 Scaffold(
                     bottomBar = {
@@ -206,10 +197,10 @@ fun MainScreen(
                                 "ledger" -> ActionBar(
                                     homeBackdrop = homeBackdrop,
                                     items = listOf(
-                                        ActionSpec("取消", MiuixIcons.Close, { ledgerMultiSelect = false; ledgerSelected.clear() }),
+                                        ActionSpec("取消", AppIcons.Close, { ledgerMultiSelect = false; ledgerSelected.clear() }),
                                         ActionSpec(
                                             "删除(${ledgerSelected.size})",
-                                            MiuixIcons.Delete,
+                                            AppIcons.Delete,
                                             {
                                                 viewModel.deleteTransactions(ledgerSelected.toList())
                                                 ledgerMultiSelect = false; ledgerSelected.clear()
@@ -222,10 +213,10 @@ fun MainScreen(
                                     // OS4 玻璃导航栏：四个 tab 等宽，右侧「+」作为独立尾部操作。
                                     // 背景采样源是 Scaffold 内容层的 homeBackdrop，不在采样范围内。
                                     items = listOf(
-                                        GlassNavigationItem(MiuixIcons.Glass.AfterSalesPolicy, label = "记账"),
-                                        GlassNavigationItem(MiuixIcons.Glass.AppData, label = "报表"),
-                                        GlassNavigationItem(MiuixIcons.Glass.Ai, label = "问问"),
-                                        GlassNavigationItem(MiuixIcons.Glass.SettingsFill, label = "设置"),
+                                        GlassNavigationItem(AppIcons.AfterSalesPolicy, label = "记账"),
+                                        GlassNavigationItem(AppIcons.AppData, label = "报表"),
+                                        GlassNavigationItem(AppIcons.Ai, label = "问问"),
+                                        GlassNavigationItem(AppIcons.AppSettings, label = "设置"),
                                     ),
                                     selectedIndex = selectedTab,
                                     onSelect = { if (!searchOpen) switchTo(it) },
@@ -239,7 +230,7 @@ fun MainScreen(
                                             size = GlassNavigationBarDefaults.Height,
                                         ) {
                                             Icon(
-                                                imageVector = MiuixIcons.Add,
+                                                imageVector = AppIcons.Add,
                                                 contentDescription = "记一笔",
                                             )
                                         }
@@ -282,6 +273,7 @@ fun MainScreen(
                                 onConsumePendingEdit = { pendingEditTxnId = null },
                                 searchExpanded = searchOpen,
                                 onSearchClick = { searchOpen = true },
+                                onBillPhotoClick = pickBillPhoto,
                             )
                             1 -> ReportPage(
                                 viewModel = viewModel,
@@ -296,16 +288,15 @@ fun MainScreen(
                                 onDelete = { viewModel.deleteNow(it) },
                             )
                             3 -> SettingsPage(
-                                onAboutClick = { backStack.add(ScreenAbout) },
-                                onPermissionCheckClick = { backStack.add(ScreenPermissionCheck) },
-                                onWebDavBackupClick = { backStack.add(ScreenWebDav) },
+                                onAboutClick = { pushPage(ScreenMain, ScreenAbout) },
+                                onPermissionCheckClick = { pushPage(ScreenMain, ScreenPermissionCheck) },
+                                onWebDavBackupClick = { pushPage(ScreenMain, ScreenWebDav) },
                                 onThemeChange = onThemeChange,
                                 refreshKey = 0,
                                 showBack = false,
                                 bottomPadding = homeBottomPadding,
                                 islandMode = islandMode,
                                 onIslandModeChange = onIslandModeChange,
-                                onNotifySettingsClick = { backStack.add(ScreenNotifySettings) },
                             )
                         }
                     }
@@ -399,21 +390,16 @@ fun MainScreen(
                 }
         }
         entry<ScreenAbout> {
-            AboutPage(onBack = popAbout, onLicenseClick = { backStack.add(ScreenLicense) })
+            AboutPage(onBack = { popPage(ScreenAbout) }, onLicenseClick = { pushPage(ScreenAbout, ScreenLicense) })
         }
         entry<ScreenLicense> {
-            LicensePage(onBack = popLicense)
+            LicensePage(onBack = { popPage(ScreenLicense) })
         }
         entry<ScreenWebDav> {
-            WebDavBackupPage(onBack = popWebDav)
+            WebDavBackupPage(onBack = { popPage(ScreenWebDav) })
         }
         entry<ScreenPermissionCheck> {
-            PermissionCheckPage(onBack = popPermissionCheck)
-        }
-        entry<ScreenNotifySettings> {
-            NotifySettingsPage(
-                onBack = popNotifySettings,
-            )
+            PermissionCheckPage(onBack = { popPage(ScreenPermissionCheck) })
         }
     }
 }
@@ -424,9 +410,6 @@ private data class ActionSpec(
     val onClick: () -> Unit,
     val enabled: Boolean = true
 )
-
-/** 悬浮底栏高度：药丸与右侧圆形「+」按钮共用，保证两者完全等高。 */
-private val FloatBarHeight = 52.dp
 
 @Composable
 private fun ActionBar(

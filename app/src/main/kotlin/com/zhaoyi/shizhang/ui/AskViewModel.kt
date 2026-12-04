@@ -63,7 +63,7 @@ class AskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val buffer = StringBuilder()
             try {
-                val result = AskClient.ask(
+                val answer = AskClient.ask(
                     context = getApplication<Application>(),
                     question = q,
                     transactions = transactions,
@@ -92,7 +92,7 @@ class AskViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 _turns.update { list ->
                     list.mapIndexed { i, t ->
-                        if (i == list.lastIndex) t.copy(answer = result.answer, pending = false, status = null) else t
+                        if (i == list.lastIndex) t.copy(answer = answer, pending = false, status = null) else t
                     }
                 }
             } catch (e: Exception) {

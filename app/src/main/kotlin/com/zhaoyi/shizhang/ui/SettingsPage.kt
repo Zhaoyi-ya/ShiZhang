@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.widget.Toast
 import com.zhaoyi.shizhang.Prefs
 import com.zhaoyi.shizhang.bill.BillPlatform
+import com.zhaoyi.shizhang.data.BillBackupJson
 import com.zhaoyi.shizhang.island.MiclawAccountLoginClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,8 +68,6 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 
 @Composable
 fun SettingsPage(
@@ -84,7 +83,6 @@ fun SettingsPage(
     bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
     islandMode: String = "xiaomi",
     onIslandModeChange: (String) -> Unit = {},
-    onNotifySettingsClick: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val vm = viewModel<MainViewModel>()
@@ -100,7 +98,6 @@ fun SettingsPage(
     ) { uri -> if (uri != null) vm.exportCsv(ctx, uri) }
 
     // 账单导入：二选一（支付宝 CSV / 微信 XLSX），复用 GetContent 选文件
-    var billImportIndex by remember { mutableStateOf(-1) }
     var pendingPlatform by remember { mutableStateOf<BillPlatform?>(null) }
     val billLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -111,6 +108,14 @@ fun SettingsPage(
     }
 
     val scope = rememberCoroutineScope()
+
+    val exportMessage by vm.exportMessage.collectAsState()
+    LaunchedEffect(exportMessage) {
+        exportMessage?.let { message ->
+            Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+            vm.clearExportMessage()
+        }
+    }
 
     // 账单导入结果提示
     val importResult by vm.importResult.collectAsState()
@@ -166,7 +171,7 @@ fun SettingsPage(
                                 backdrop = backdrop,
                                 scrolled = listState.canScrollBackward,
                             ) {
-                                Icon(MiuixIcons.ChevronBackward, contentDescription = "返回")
+                                Icon(AppIcons.ChevronBackward, contentDescription = "返回")
                             }
                         }
                     },
@@ -188,7 +193,7 @@ fun SettingsPage(
                 bottom = innerPadding.calculateBottomPadding() + bottomPadding + 16.dp
             )
         ) {
-            // ---- 识别与模型：大模型配置是上游，通认识别与权限检查是它的运行前提 ----
+            // ---- 识别与模型 ----
             item(key = "model") {
                 SmallTitle("识别与模型")
                 Card(modifier = Modifier.padding(bottom = 12.dp)) {
@@ -231,11 +236,6 @@ fun SettingsPage(
                         },
                     )
                     ArrowPreference(
-                        title = "通认识别",
-                        summary = "命中关键词的通知自动记账",
-                        onClick = onNotifySettingsClick
-                    )
-                    ArrowPreference(
                         title = "权限检查",
                         summary = "后台运行 · 自启动 · 通知 · Shizuku · 无障碍",
                         onClick = onPermissionCheckClick
@@ -268,7 +268,9 @@ fun SettingsPage(
                     ArrowPreference(
                         title = "导出数据",
                         summary = "导出全部账单为通用CSV（未加密）",
-                        onClick = { csvExportLauncher.launch("shizhang_transactions.csv") },
+                        onClick = {
+                            csvExportLauncher.launch(BillBackupJson.fileStem(System.currentTimeMillis()) + ".csv")
+                        },
                     )
                     ArrowPreference(
                         title = "WebDAV 备份",

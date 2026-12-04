@@ -42,18 +42,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.icon.extended.ExpandLess
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.CircleShape
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
@@ -89,7 +79,9 @@ fun AddTransactionDialog(
     onDismiss: () -> Unit,
     onAdd: (Transaction) -> Unit,
     editing: Transaction? = null,
-    onDismissFinished: (() -> Unit)? = null
+    onDismissFinished: (() -> Unit)? = null,
+    draft: Transaction? = null,
+    draftTitle: String = "核对账单",
 ) {
     var date by remember { mutableStateOf(System.currentTimeMillis()) }
     val initCal = Calendar.getInstance().apply { timeInMillis = date }
@@ -127,18 +119,20 @@ fun AddTransactionDialog(
         }
     }
 
-    LaunchedEffect(show, editing) {
+    val initial = editing ?: draft
+    LaunchedEffect(show, initial) {
         if (show) {
-            if (editing != null) {
-                amountText = if (editing.amount % 1.0 == 0.0) editing.amount.toInt().toString() else editing.amount.toString()
-                type = editing.type
+            if (initial != null) {
+                amountText = initial.amount.takeIf(Double::isFinite)
+                    ?.let { java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()
+                type = initial.type
                 // 旧数据的分类可能不在当前清单里（清单扩充/类型不匹配），不能 coerceAtLeast(0)
                 // —— 那会静默把分类改成第一项「餐饮」。先收敛到合法值，再取索引。
                 val allowed = categoriesFor(type)
-                val safe = com.zhaoyi.shizhang.data.normalizeCategory(editing.category, type)
+                val safe = com.zhaoyi.shizhang.data.normalizeCategory(initial.category, type)
                 categoryIndex = allowed.indexOf(safe).coerceAtLeast(0)
-                note = editing.note ?: ""
-                date = editing.date
+                note = initial.note.orEmpty()
+                date = initial.date
             } else {
                 amountText = ""
                 type = TransactionType.EXPENSE
@@ -152,18 +146,22 @@ fun AddTransactionDialog(
     GlassBottomSheet(
         show = show,
         backdrop = backdrop,
-        title = if (editing != null) "编辑记录" else "记一笔",
+        title = when {
+            draft != null -> draftTitle
+            editing != null -> "编辑记录"
+            else -> "记一笔"
+        },
         startAction = {
             IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
-                Icon(MiuixIcons.Light.Close, "关闭", tint = MiuixTheme.colorScheme.onBackground)
+                Icon(AppIcons.LightClose, "关闭", tint = MiuixTheme.colorScheme.onBackground)
             }
         },
         endAction = {
             IconButton(onClick = {
                 val amt = amountText.toDoubleOrNull()
-                if (amt == null || amt <= 0) return@IconButton
-                val t = if (editing != null) {
-                    editing.copy(
+                if (amt == null || !amt.isFinite() || amt <= 0) return@IconButton
+                val t = if (initial != null) {
+                    initial.copy(
                         amount = amt,
                         type = type,
                         category = activeCategories[categoryIndex],
@@ -180,8 +178,7 @@ fun AddTransactionDialog(
                     )
                 }
                 onAdd(t)
-                onDismiss()
-            }) { Icon(MiuixIcons.Light.Ok, "保存", tint = MiuixTheme.colorScheme.onBackground) }
+            }) { Icon(AppIcons.LightOk, "保存", tint = MiuixTheme.colorScheme.onBackground) }
         },
         onDismissRequest = onDismiss,
         onDismissFinished = onDismissFinished
@@ -216,100 +213,82 @@ fun AddTransactionDialog(
                 )
                 Spacer(Modifier.height(10.dp))
                 var categoryExpanded by remember { mutableStateOf(false) }
-                Card(
-                    colors = CardDefaults.defaultColors(color = fieldBackground()),
+                ExpandablePreferenceCard(
+                    title = "分类",
+                    summary = activeCategories[categoryIndex],
+                    expanded = categoryExpanded,
+                    onExpandedChange = { categoryExpanded = it },
+                    startAction = {
+                        val visual = categoryVisual(activeCategories[categoryIndex])
+                        Icon(
+                            imageVector = visual.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            tint = visual.color,
+                        )
+                    },
                 ) {
-                    // 照搬官方示例 "Click to expand a Switch" 的写法：
-                    // 一行可点，AnimatedVisibility(fadeIn + expandVertically) 向下展开，
-                    // 分类项用 BasicComponent 承载图标 + 名称。
-                    BasicComponent(
-                        title = "分类",
-                        summary = activeCategories[categoryIndex],
-                        startAction = {
-                            val v = categoryVisual(activeCategories[categoryIndex])
-                            Icon(
-                                imageVector = v.icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = v.color,
-                            )
-                        },
-                        endActions = {
-                            Icon(
-                                imageVector = if (categoryExpanded) MiuixIcons.ExpandLess else MiuixIcons.ExpandMore,
-                                contentDescription = if (categoryExpanded) "收起" else "展开",
-                                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                            )
-                        },
-                        onClick = { categoryExpanded = !categoryExpanded },
-                    )
-                    AnimatedVisibility(
-                        visible = categoryExpanded,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically(),
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        maxItemsInEachRow = 4,
                     ) {
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            maxItemsInEachRow = 4,
-                        ) {
-                            activeCategories.forEachIndexed { i, cat ->
-                                val v = categoryVisual(cat)
-                                val selected = i == categoryIndex
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            categoryIndex = i
-                                            categoryExpanded = false
-                                        }
-                                        .padding(vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                v.color.copy(alpha = if (selected) 0.28f else 0.14f),
-                                            )
-                                            // 选中项加一圈主色描边，和未选中拉开差别
-                                            .then(
-                                                if (selected) {
-                                                    Modifier.border(
-                                                        width = 2.dp,
-                                                        color = MiuixTheme.colorScheme.primary,
-                                                        shape = CircleShape,
-                                                    )
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = v.icon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp),
-                                            tint = v.color,
-                                        )
+                        activeCategories.forEachIndexed { i, cat ->
+                            val v = categoryVisual(cat)
+                            val selected = i == categoryIndex
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        categoryIndex = i
+                                        categoryExpanded = false
                                     }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = cat,
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = if (selected) {
-                                            MiuixTheme.colorScheme.primary
-                                        } else {
-                                            MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        },
-                                        maxLines = 1,
+                                    .padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            v.color.copy(alpha = if (selected) 0.28f else 0.14f),
+                                        )
+                                        // 选中项加一圈主色描边，和未选中拉开差别
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(
+                                                    width = 2.dp,
+                                                    color = MiuixTheme.colorScheme.primary,
+                                                    shape = CircleShape,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = v.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = v.color,
                                     )
                                 }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = cat,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = if (selected) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    },
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }

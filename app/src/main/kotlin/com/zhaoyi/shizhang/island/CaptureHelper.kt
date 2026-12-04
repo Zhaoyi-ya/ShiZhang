@@ -1,9 +1,15 @@
 package com.zhaoyi.shizhang.island
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 
 /**
  * 截图工具：Shizuku 和 Root 两种方式。
@@ -20,9 +26,17 @@ object CaptureHelper {
         else { Shizuku.requestPermission(requestCode); true }
     } catch (_: Exception) { false }
 
+    /** 供后台任务调用。超时后释放子进程。 */
     fun hasRoot(): Boolean = try {
-        ProcessBuilder("su", "-c", "id").start().waitFor() == 0
-    } catch (_: Exception) { false }
+        val process = ProcessBuilder("su", "-c", "id").start()
+        try {
+            process.waitFor(2, TimeUnit.SECONDS) && process.exitValue() == 0
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    } catch (_: Exception) {
+        false
+    }
 
     /** Shizuku 反射调用 screencap -p */
     fun captureShizuku(): Bitmap? {
@@ -45,7 +59,6 @@ object CaptureHelper {
 
     /** Root 调用 screencap -p */
     fun captureRoot(): Bitmap? {
-        if (!hasRoot()) return null
         return try {
             val process = ProcessBuilder("su", "-c", "screencap -p").start()
             BitmapFactory.decodeStream(process.inputStream).also {
@@ -55,11 +68,26 @@ object CaptureHelper {
     }
 
     /** 可用截图方式：null=需 MediaProjection */
-    fun preferredMode(): String? = when {
-        shizukuReady() -> CAPTURE_SHIZUKU
-        hasRoot() -> CAPTURE_ROOT
-        else -> null
+    suspend fun preferredMode(): String? = withContext(Dispatchers.IO) {
+        when {
+            shizukuReady() -> CAPTURE_SHIZUKU
+            hasRoot() -> CAPTURE_ROOT
+            else -> null
+        }
     }
+
+    fun startCaptureService(context: Context, mode: String, fromTile: Boolean) {
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, ScreenCaptureService::class.java)
+                .putExtra("capture_mode", mode)
+                .putExtra("from_tile", fromTile),
+        )
+    }
+
+    fun projectionIntent(context: Context): Intent =
+        Intent(context, PermissionBridgeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun Bitmap.toUploadJpeg(maxSide: Int = 1600, quality: Int = 82): ByteArray {
         val scale = (maxSide.toFloat() / maxOf(width, height)).coerceAtMost(1f)
@@ -80,4 +108,5 @@ object CaptureHelper {
 
     const val CAPTURE_SHIZUKU = "shizuku"
     const val CAPTURE_ROOT = "root"
+    const val CAPTURE_PROJECTION = "projection"
 }

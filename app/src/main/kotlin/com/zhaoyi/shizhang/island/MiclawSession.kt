@@ -45,8 +45,4 @@ object MiclawSessionStore {
             .edit().putString(KEY, session.toJson()).apply()
     }
 
-    fun clear(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove(KEY).apply()
-    }
 }

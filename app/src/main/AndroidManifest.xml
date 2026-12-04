@@ -12,8 +12,6 @@
     <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
     <!-- 开机自启动：拉起主界面恢复核心后台初始化（小米需在安全中心授予自启动权限） -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- 每日 00:00 精确刷新桌面小组件（跨天重算「今日」所需；Android 12+ 受限权限，MIUI 需在设置授予"精确闹钟"） -->
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
@@ -23,6 +21,7 @@
          注意：这只"允许"明文请求，不会把代码里写死 https 的 API（如 MiMo）降级为 http。 -->
     <application android:name=".ShizhangApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="拾账"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -40,19 +39,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
-
-        <!-- 通知识别监听服务：系统主动推送通知（MIUI/HyperOS 不拦截，进程被杀后系统自动重拉），
-             比短信广播可靠得多；需要在系统设置中手动授予「通知使用权」 -->
-        <service
-            android:name=".island.NotifListener"
-            android:label="拾账·通认识别"
-            android:exported="false"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
-        </service>
+        </activity>
 
         <!-- 开机自启动接收器 -->
         <receiver

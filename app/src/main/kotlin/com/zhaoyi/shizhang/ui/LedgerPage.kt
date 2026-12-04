@@ -37,8 +37,6 @@ import com.zhaoyi.shizhang.data.Transaction
 import com.zhaoyi.shizhang.data.TransactionType
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Search
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
@@ -67,6 +65,7 @@ fun LedgerPage(
     onConsumePendingEdit: () -> Unit = {},
     searchExpanded: Boolean = false,
     onSearchClick: () -> Unit = {},
+    onBillPhotoClick: () -> Unit,
     enableBlur: Boolean = true,
     blurStyle: String = "progressive"
 ) {
@@ -145,12 +144,21 @@ fun LedgerPage(
                     scrollBehavior = scrollBehavior,
                     actions = {
                         if (!searchExpanded) {
-                            GlassTopIconButton(
-                                onClick = onSearchClick,
-                                backdrop = backdrop,
-                                scrolled = listState.canScrollBackward,
-                            ) {
-                                Icon(MiuixIcons.Search, contentDescription = "搜索")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GlassTopIconButton(
+                                    onClick = onBillPhotoClick,
+                                    backdrop = backdrop,
+                                    scrolled = listState.canScrollBackward,
+                                ) {
+                                    Icon(AppIcons.Album, contentDescription = "从相册识别账单")
+                                }
+                                GlassTopIconButton(
+                                    onClick = onSearchClick,
+                                    backdrop = backdrop,
+                                    scrolled = listState.canScrollBackward,
+                                ) {
+                                    Icon(AppIcons.Search, contentDescription = "搜索")
+                                }
                             }
                         }
                     },

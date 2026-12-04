@@ -14,11 +14,9 @@ import android.content.SharedPreferences
  */
 object Prefs {
     private const val FILE_GENERAL = "general"
-    private const val FILE_NOTIFY = "notify"
 
     enum class Category(val file: String) {
         GENERAL(FILE_GENERAL),
-        NOTIFY(FILE_NOTIFY),
     }
 
     fun get(context: Context, category: Category): SharedPreferences =

@@ -55,8 +55,6 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -176,7 +174,7 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                             backdrop = backdrop,
                             // 二级页面内容不足以滚动，滚动判定恒为 false；这类页面顶栏本身是模糊条，恒显底
                             scrolled = true,
-                        ) { Icon(MiuixIcons.ChevronBackward, "返回") }
+                        ) { Icon(AppIcons.ChevronBackward, "返回") }
                     },
                 )
             }

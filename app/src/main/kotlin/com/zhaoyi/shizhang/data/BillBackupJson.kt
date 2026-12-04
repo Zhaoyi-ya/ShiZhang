@@ -2,6 +2,10 @@ package com.zhaoyi.shizhang.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 /**
  * 备份文件的序列化格式：**只包含账单**。
@@ -85,15 +89,24 @@ object BillBackupJson {
         return Payload(root.optLong("exportedAt", 0L), list)
     }
 
-    /** 备份文件名：时间戳天然可排序，清理时按名字倒序即可。encrypted=true 用 .json.enc 后缀 */
+    /** CSV 导出的文件名主体，保留与 WebDAV 备份相同的日期前缀。 */
+    fun fileStem(at: Long): String = "shizhang-" + formatFileTime(at, "yyyyMMdd-HHmm")
+
     fun fileName(at: Long, encrypted: Boolean = false): String {
-        val fmt = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+        val timestamp = formatFileTime(at, "yyyyMMdd-HHmm-ssSSS")
+        val uniquePart = UUID.randomUUID().toString().replace("-", "").take(12)
         val suffix = if (encrypted) BackupCrypto.SUFFIX else ".json"
-        return "shizhang-${fmt.format(java.util.Date(at))}$suffix"
+        return "shizhang-$timestamp-$uniquePart$suffix"
     }
 
+    private fun formatFileTime(at: Long, pattern: String): String =
+        SimpleDateFormat(pattern, Locale.US).format(Date(at))
+
+    /** 旧版分钟级备份在同一分钟内排在新版备份之后。 */
+    fun fileOrderKey(name: String): String = name.substringAfter('-').substringBefore(".json")
+
     /** 只认自己命名的文件，自动清理时绝不碰用户其它文件（含明文 .json 与加密 .json.enc） */
-    private val NAME_RULE = Regex("""^shizhang-\d{8}-\d{4}\.json(\.enc)?$""")
+    private val NAME_RULE = Regex("""^shizhang-\d{8}-\d{4}(?:-\d{5}-[0-9a-f]{12})?\.json(\.enc)?$""")
     private val LEGACY_NAME_RULE = Regex("""^maji-\d{8}-\d{4}\.json(\.enc)?$""")
     fun isOwnBackup(name: String): Boolean = NAME_RULE.matches(name)
 

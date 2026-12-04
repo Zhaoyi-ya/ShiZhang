@@ -39,7 +39,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.roundToInt
 import com.zhaoyi.shizhang.data.Transaction
 import com.zhaoyi.shizhang.data.TransactionType
@@ -52,6 +51,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import androidx.compose.ui.unit.Dp
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
@@ -61,9 +61,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Send
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -95,9 +92,7 @@ fun ReportPage(
     // 分段栏要求非空 Backdrop：关闭模糊时用一个只含底色的采样源兜底
     val tabBackdrop = backdrop ?: rememberLayerBackdrop { drawRect(surfaceColor) }
     val blurActive = backdrop != null
-    val hazeState = rememberHazeState()
     val useProgressive = blurStyle == "progressive" && blurActive
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
 
     val range = remember(period, offset) { periodRange(period, offset) }
     val filtered = remember(transactions, range, mode) {
@@ -106,15 +101,12 @@ fun ReportPage(
         }
     }
     val prevRange = remember(period, offset) { periodRange(period, offset - 1) }
-    val prevFiltered = remember(transactions, prevRange, mode) {
-        transactions.filter { it.type == mode && it.date in prevRange.start..prevRange.endInclusive }
+    val prevTotal = remember(transactions, prevRange, mode) {
+        transactions.sumOf { if (it.type == mode && it.date in prevRange) it.amount else 0.0 }
     }
+    val trendTransactions = remember(transactions, mode) { transactions.filter { it.type == mode } }
 
-    val total = filtered.sumOf { it.amount }
-    val prevTotal = prevFiltered.sumOf { it.amount }
-    val diff = total - prevTotal
     val days = maxOf(1, ((range.endInclusive - range.start) / (24 * 3600 * 1000) + 1).toInt())
-    val avg = total / days
 
     // 收支合计并进同一个缓存，避免每次重组再全表扫两遍
     val totals = remember(transactions, range) {
@@ -129,6 +121,9 @@ fun ReportPage(
     val incomeTotal = totals.first
     val expenseTotal = totals.second
     val balance = incomeTotal - expenseTotal
+    val total = if (mode == TransactionType.INCOME) incomeTotal else expenseTotal
+    val diff = total - prevTotal
+    val avg = total / days
 
     val dateLabel = remember(range, period) { formatRangeLabel(period, range) }
 
@@ -180,7 +175,7 @@ fun ReportPage(
             )
         }
     ) { innerPadding ->
-        BlurContentBox(backdrop, useProgressive, hazeState) {
+        Box(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -231,7 +226,7 @@ fun ReportPage(
                             title = "支出趋势",
                             period = period,
                             offset = offset,
-                            transactions = transactions.filter { it.type == TransactionType.EXPENSE },
+                            transactions = trendTransactions,
                             barColor = Color(0xFFE53935),
                             typeLabel = "支出"
                         )
@@ -240,7 +235,7 @@ fun ReportPage(
                             title = "收入趋势",
                             period = period,
                             offset = offset,
-                            transactions = transactions.filter { it.type == TransactionType.INCOME },
+                            transactions = trendTransactions,
                             barColor = Color(0xFF43A047),
                             typeLabel = "收入"
                         )
@@ -298,7 +293,7 @@ private fun DateNavigator(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = MiuixIcons.ChevronForward,
+                imageVector = AppIcons.ChevronForward,
                 contentDescription = "上一个",
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.rotate(180f)
@@ -318,7 +313,7 @@ private fun DateNavigator(
             )
             Spacer(Modifier.width(2.dp))
             Icon(
-                imageVector = MiuixIcons.ChevronForward,
+                imageVector = AppIcons.ChevronForward,
                 contentDescription = "选择日期",
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(16.dp).rotate(90f)
@@ -332,7 +327,7 @@ private fun DateNavigator(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = MiuixIcons.ChevronForward,
+                imageVector = AppIcons.ChevronForward,
                 contentDescription = "下一个",
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
@@ -769,7 +764,7 @@ private fun EmptyHint() {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = MiuixIcons.Send,
+                imageVector = AppIcons.Send,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(32.dp)

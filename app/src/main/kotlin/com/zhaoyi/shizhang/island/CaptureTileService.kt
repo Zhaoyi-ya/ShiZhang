@@ -1,29 +1,47 @@
 package com.zhaoyi.shizhang.island
 
-import android.content.Intent
+import android.app.PendingIntent
+import android.os.Build
 import android.service.quicksettings.TileService
-import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
-/**
- * 快捷磁贴：用户主动点击后直接启动前台截图识别服务，不打开任何界面。
- * 与音量键快捷方式等价，只是多一个触发入口。
- */
+/** 快捷磁贴负责选择截图方式或打开系统录屏授权。 */
 class CaptureTileService : TileService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var trigger: Job? = null
+
     override fun onClick() {
         super.onClick()
-        val mode = CaptureHelper.preferredMode()
-        if (mode != null) {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, ScreenCaptureService::class.java)
-                    .putExtra("capture_mode", mode)
-                    .putExtra("from_tile", true),
-            )
-        } else {
-            startActivity(
-                Intent(this, PermissionBridgeActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
+        if (trigger?.isActive == true) return
+        trigger = scope.launch {
+            val mode = CaptureHelper.preferredMode()
+            if (mode != null) {
+                CaptureHelper.startCaptureService(this@CaptureTileService, mode, fromTile = true)
+            } else {
+                val intent = CaptureHelper.projectionIntent(this@CaptureTileService)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    val request = PendingIntent.getActivity(
+                        this@CaptureTileService,
+                        0,
+                        intent,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                    startActivityAndCollapse(request)
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivityAndCollapse(intent)
+                }
+            }
         }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 }

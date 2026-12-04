@@ -43,12 +43,6 @@ object AskClient {
     /** MiMo 文本模型，与识别链路保持一致。 */
     private const val MIMO_MODEL = "xiaomi/mimo-v2.6-flash"
 
-    data class Result(
-        val answer: String,
-        val rounds: Int,
-        val usedFallback: Boolean,
-    )
-
     /**
      * 回答一个关于账本的自然语言问题。
      *
@@ -66,7 +60,7 @@ object AskClient {
         history: List<AskTurn> = emptyList(),
         onDelta: ((String) -> Unit)? = null,
         onProgress: ((String) -> Unit)? = null,
-    ): Result = withContext(Dispatchers.IO) {
+    ): String = withContext(Dispatchers.IO) {
         require(question.isNotBlank()) { "问题不能为空" }
 
         val cal = Calendar.getInstance()
@@ -141,10 +135,9 @@ object AskClient {
                         onProgress?.invoke("正在查询账本 · ${toolLabel(name, args)}")
                         LedgerTools.execute(transactions, name, args, actions)
                     } catch (e: Exception) {
-                        AppLog.e("问账", "工具执行失败 name=$name args=$argText", e)
+                        AppLog.e("问账", "工具执行失败 (${e.javaClass.simpleName})")
                         JSONObject().put("error", e.message ?: "工具执行失败").toString()
                     }
-                    AppLog.i("问账", "round=$round tool=$name args=$argText result=${result.take(300)}")
                     messages.put(JSONObject().apply {
                         put("role", "tool")
                         put("tool_call_id", id)
@@ -155,7 +148,7 @@ object AskClient {
             }
 
             if (content.isNotBlank()) {
-                return@withContext Result(stripAnswerLabels(content), round, false)
+                return@withContext stripAnswerLabels(content)
             }
             // 既没工具调用也没内容 —— 视为该后端未按协议返回，走兜底
             AppLog.i("问账", "round=$round 无 tool_calls 且无内容，转兜底")
@@ -164,7 +157,7 @@ object AskClient {
 
         onProgress?.invoke("正在本地汇总账本…")
         val answer = fallbackAnswer(context, isMimo, question, transactions, today)
-        Result(stripAnswerLabels(answer), round.coerceAtLeast(1), true)
+        stripAnswerLabels(answer)
     }
 
     // ------------------------------------------------------------------ 请求

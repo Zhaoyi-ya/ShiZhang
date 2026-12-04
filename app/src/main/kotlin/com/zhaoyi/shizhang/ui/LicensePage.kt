@@ -29,8 +29,6 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import dev.chrisbanes.haze.rememberHazeState
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -48,8 +46,7 @@ fun LicensePage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val hazeState = rememberHazeState()
     val useProgressive = blurOn
     val scrollBehavior = MiuixScrollBehavior()
-    // 与通知识别一致：TopAppBar 没有大标题，scrollBehavior.contentOffset 恒为 0，
-    // 「是否滚动过」必须以列表状态为准
+    // 顶栏没有大标题，滚动状态以列表为准。
     val listState = rememberLazyListState()
 
     val libraries by produceState<List<Library>?>(initialValue = null) {
@@ -79,7 +76,7 @@ fun LicensePage(onBack: () -> Unit, enableBlur: Boolean = true) {
                             // 与 Miuix 一致：只要标题栏开始折叠就给按钮加背景，
                             // 与内容能否撑满一页无关
                             scrolled = scrollBehavior.state.collapsedFraction > 0.01f,
-                        ) { Icon(MiuixIcons.ChevronBackward, "返回") }
+                        ) { Icon(AppIcons.ChevronBackward, "返回") }
                     },
                 )
             }

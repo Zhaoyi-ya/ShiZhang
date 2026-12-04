@@ -75,9 +75,6 @@ import androidx.compose.ui.graphics.luminance
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShadows
@@ -263,7 +260,7 @@ internal fun GlassSearchOverlay(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                MiuixIcons.Search,
+                                AppIcons.Search,
                                 contentDescription = null,
                                 modifier = Modifier.size(22.dp),
                                 tint = colors.disabledOnSurface,
@@ -283,7 +280,7 @@ internal fun GlassSearchOverlay(
                                     modifier = Modifier.size(24.dp),
                                 ) {
                                     Icon(
-                                        MiuixIcons.Close,
+                                        AppIcons.Close,
                                         contentDescription = "清空",
                                         modifier = Modifier.size(16.dp * (7f / 6f)),
                                         tint = colors.disabledOnSurface,
@@ -317,7 +314,7 @@ internal fun GlassSearchOverlay(
                             .background(colors.surfaceContainerHigh.copy(alpha = 0.38f), CircleShape),
                     ) {
                         Icon(
-                            MiuixIcons.Close,
+                            AppIcons.Close,
                             contentDescription = "取消",
                             modifier = Modifier.size(22.dp),
                             tint = colors.onSurface,

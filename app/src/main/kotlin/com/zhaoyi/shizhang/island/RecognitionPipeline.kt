@@ -2,20 +2,56 @@ package com.zhaoyi.shizhang.island
 
 import android.content.Context
 import android.util.Base64
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import com.zhaoyi.shizhang.data.EXPENSE_CATEGORIES_TEXT
 import com.zhaoyi.shizhang.data.INCOME_CATEGORIES_TEXT
+import com.zhaoyi.shizhang.data.Transaction
+import com.zhaoyi.shizhang.data.TransactionType
+import com.zhaoyi.shizhang.data.normalizeCategory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.internal.http2.ErrorCode
+import okhttp3.internal.http2.StreamResetException
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketException
+import java.text.Normalizer
 import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import kotlin.coroutines.resumeWithException
 
 /**
  * 在线大模型识别客户端。调用 OpenAI 兼容 API（含 MiMo、智谱等）。
  */
 object RecognitionPipeline {
+
+    private val openAiClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(50, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .build()
+    private val openAiHttp1Client by lazy {
+        openAiClient.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
+    }
+    private val jsonContentType = "application/json; charset=utf-8".toMediaType()
+    private val jsonFence = Regex("""\A\x60\x60\x60(?:json)?\s*(.*?)\s*\x60\x60\x60\z""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val amountPattern = Regex("""([+-])?\s*(?:[¥￥]|(?i:CNY|RMB))?\s*([+-])?\s*([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.([0-9]{1,2}))?\s*元?""")
 
     private const val SYSTEM_PROMPT = "你是订单与账单信息提取引擎。你必须只输出 JSON，不能输出 Markdown。"
 
@@ -24,7 +60,7 @@ object RecognitionPipeline {
             if (isMimoBackend(context)) {
                 val session = MiclawSessionStore.load(context)
                 if (session != null && session.isUsable) {
-                    AppLog.i("识别", "使用 MiMo session，token=${session.serviceToken.take(8)}…")
+                    AppLog.i("识别", "使用 MiMo 后端")
                     val client = MiclawRecognitionClient(context)
                     val response = client.recognize(imageBytes)
                     return@withContext parseOrders(response)
@@ -44,48 +80,6 @@ object RecognitionPipeline {
                         put(JSONObject().put("type", "image_url")
                             .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$encoded")))
                         put(JSONObject().put("type", "text").put("text", DEFAULT_PROMPT))
-                    }))
-                })
-                put("max_tokens", 4096)
-                put("temperature", 0)
-                put("response_format", JSONObject().put("type", "json_object"))
-            }
-            parseOrders(post(config.apiUrl, config.apiKey, payload))
-        }
-
-    /**
-     * 纯文本识别（支付类通知等）：与 [recognize] 共用同一套后端选择逻辑——
-     * 按 [isMimoBackend] 显式分支：选 MiMo 且已登录走 MiMo 文本接口，
-     * 选 OpenAI 兼容走标准接口；选 MiMo 但未登录直接报错。
-     * 结果复用 [parseOrders] 解析成 [RecognizedData]，与截图识别同一解析链路。
-     *
-     * 关键点：直接复用截图识别的提示词（[DEFAULT_PROMPT]），
-     * 把"图片"换成"通知正文"交给同一套模型——大模型按同一 JSON 格式返回，
-     * 因此不需要任何独立的文本提示词，也不存在第二条解析分支。
-     */
-    suspend fun recognizeText(context: Context, text: String): RecognizedData =
-        withContext(Dispatchers.IO) {
-            if (isMimoBackend(context)) {
-                val session = MiclawSessionStore.load(context)
-                if (session != null && session.isUsable) {
-                    AppLog.i("识别", "通知: 使用 MiMo session")
-                    val client = MiclawRecognitionClient(context)
-                    val response = client.recognizeText(text)
-                    return@withContext parseOrders(response)
-                }
-                error("未登录小米 MiMo，请先在「设置 → 大模型配置」中登录")
-            }
-
-            AppLog.i("识别", "通知: 使用 OpenAI 兼容后端")
-            val config = readOpenAiConfig(context)
-            val payload = JSONObject().apply {
-                put("model", config.model)
-                put("stream", false)
-                put("messages", org.json.JSONArray().apply {
-                    put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-                    put(JSONObject().put("role", "user").put("content", org.json.JSONArray().apply {
-                        put(JSONObject().put("type", "text").put("text", DEFAULT_PROMPT))
-                        put(JSONObject().put("type", "text").put("text", text))
                     }))
                 })
                 put("max_tokens", 4096)
@@ -120,105 +114,130 @@ object RecognitionPipeline {
     )
 
     internal suspend fun post(apiUrl: String, apiKey: String, payload: JSONObject): String {
+        val request = Request.Builder()
+            .url(apiUrl)
+            .header("Authorization", "Bearer $apiKey")
+            .header("api-key", apiKey)
+            .post(payload.toString().toRequestBody(jsonContentType))
+            .build()
         return try {
-            val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 30_000
-                readTimeout = 60_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Authorization", "Bearer $apiKey")
-                setRequestProperty("api-key", apiKey)
+            withTimeoutOrNull(55_000) {
+                try {
+                    executeOpenAi(openAiClient, request)
+                } catch (error: StreamResetException) {
+                    when (error.errorCode) {
+                        ErrorCode.INTERNAL_ERROR, ErrorCode.PROTOCOL_ERROR, ErrorCode.HTTP_1_1_REQUIRED -> {
+                            AppLog.i("OpenAI 兼容", "HTTP/2 ${error.errorCode}，使用 HTTP/1.1 重试一次")
+                            executeOpenAi(openAiHttp1Client, request)
+                        }
+                        else -> throw error
+                    }
+                } catch (_: SocketException) {
+                    delay(500)
+                    executeOpenAi(openAiClient, request)
+                }
+            } ?: error("模型请求超时，请检查网络后重试")
+        } catch (error: IOException) {
+            val message = when (error) {
+                is InterruptedIOException -> "模型请求超时，请检查网络后重试"
+                is SSLException -> "模型服务的 HTTPS 连接失败，请检查接口地址和证书"
+                is StreamResetException -> "模型服务中断了连接，请稍后重试"
+                else -> "无法完成模型请求，请检查网络和接口地址后重试"
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}: ${body.take(500)}")
-            body
-        } catch (e: Exception) {
-            if (e.message?.contains("abort") == true) {
-                delay(1000)
-                post(apiUrl, apiKey, payload)
-            } else throw e
+            val reason = if (error is StreamResetException) error.errorCode.name else error.javaClass.simpleName
+            AppLog.e("OpenAI 兼容", "请求失败 ($reason)")
+            throw IOException(message, error)
         }
     }
 
-    private fun parseOrders(response: String): RecognizedData {
-        val root = JSONObject(response)
-        val content = root.optJSONArray("choices")
-            ?.optJSONObject(0)
-            ?.optJSONObject("message")
-            ?.optString("content")
-            ?.trim()
-            ?.removeSurrounding("```json", "```")
-            ?.trim()
-            ?: response
-
-        val json = runCatching { JSONObject(content) }.getOrElse { return RecognizedData() }
-
-        // 归一化成订单列表：优先 orders 数组（多笔）；兼容旧的单条（无 orders 包裹）格式。
-        val orders = mutableListOf<JSONObject>()
-        val arr = json.optJSONArray("orders")
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (o.length() > 0) orders.add(o)
+    private suspend fun executeOpenAi(client: OkHttpClient, request: Request): String = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWithException(e)
             }
-        } else if (json.has("type") || json.has("orderAmount") ||
-            json.has("brandName")
-        ) {
-            orders.add(json)
-        }
 
-        val transactions = mutableListOf<com.zhaoyi.shizhang.data.Transaction>()
-        for (o in orders) runCatching { parseOneOrder(o, transactions) }
-            .onFailure { AppLog.e("识别", "单笔解析失败已跳过: ${it.message}") }
-
-        return RecognizedData(transactions)
+            override fun onResponse(call: Call, response: Response) {
+                continuation.resumeWith(runCatching {
+                    response.use {
+                        check(it.isSuccessful) { "模型请求失败：HTTP " + it.code }
+                        it.body?.string().orEmpty()
+                    }
+                })
+            }
+        })
     }
 
-    /** 解析单条订单：有真实金额变动 → 生成一笔记账。 */
-    private fun parseOneOrder(
-        o: JSONObject,
-        transactions: MutableList<com.zhaoyi.shizhang.data.Transaction>,
-    ) {
-        val rType = o.optString("type", "none")
-        if (rType == "none") return
-
-        // 按模型返回的资金方向决定记账类型：income=收入，其余(含 expense)按支出兜底。
-        val txnType = when (rType.lowercase().trim()) {
-            "income", "in" -> com.zhaoyi.shizhang.data.TransactionType.INCOME
-            else -> com.zhaoyi.shizhang.data.TransactionType.EXPENSE
+    internal fun parseOrders(response: String): RecognizedData {
+        val root = runCatching { JSONObject(response) }.getOrNull()
+            ?: error("模型返回的账单格式有误，请重试")
+        val json = if (root.has("choices")) {
+            val content = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                ?.optString("content")?.trim().orEmpty()
+            val unwrapped = jsonFence.matchEntire(content)?.groupValues?.get(1) ?: content
+            runCatching { JSONObject(unwrapped) }.getOrNull()
+                ?: error("模型返回的账单格式有误，请重试")
+        } else {
+            root
         }
-
-        val brand = o.optString("brandName", "").trim().takeIf { it != "null" } ?: ""
-        val store = o.optString("storeName", "").trim().takeIf { it != "null" } ?: ""
-        val amount = o.optString("orderAmount", "").trim().takeIf { it != "null" } ?: ""
-        val item = o.optString("itemName", "").trim().takeIf { it != "null" } ?: ""
-        val rawCategory = o.optString("category", "").trim().takeIf { it != "null" } ?: "其他"
-        // 提示词已经限定清单，这里再收敛一次：清单外的分类一律映射/落到「其他」，
-        // 否则编辑账单时 indexOf 找不到会被静默改成第一项。
-        val category = com.zhaoyi.shizhang.data.normalizeCategory(rawCategory, txnType)
-        val dateStr = o.optString("date", "").trim().takeIf { it != "null" && it.isNotBlank() }
-        val timeStr = o.optString("time", "").trim().takeIf { it != "null" && it.isNotBlank() }
-        val happenedAt = parseDateTime(dateStr, timeStr) ?: System.currentTimeMillis()
-
-        // 有金额 → 记账
-        val pureAmount = amount.replace(Regex("[^0-9.]"), "")
-        if (pureAmount.isNotBlank()) {
-            val amt = pureAmount.toDoubleOrNull() ?: 0.0
-            if (amt > 0) {
-                val note = listOf(item, brand, store).filter { it.isNotBlank() }
-                    .joinToString(" · ").take(200)
-                transactions.add(com.zhaoyi.shizhang.data.Transaction(
-                    amount = amt,
-                    type = txnType,
-                    category = category,
-                    note = note.ifBlank { null },
-                    date = happenedAt,
-                ))
+        val orders = if (json.has("orders")) {
+            val array = json.optJSONArray("orders") ?: error("模型没有返回有效的账单列表，请重试")
+            List(array.length()) { array.opt(it) as? JSONObject }
+        } else {
+            check(json.has("type") || json.has("orderAmount") || json.has("brandName")) {
+                "模型没有返回有效的账单列表，请重试"
             }
+            listOf(json)
         }
+
+        val transactions = mutableListOf<Transaction>()
+        var skippedOrderCount = 0
+        for (order in orders) {
+            if (order?.optString("type")?.trim()?.equals("none", ignoreCase = true) == true) continue
+            val transaction = order?.let { parseOrder(it) }
+            if (transaction == null) skippedOrderCount++ else transactions.add(transaction)
+        }
+        return RecognizedData(transactions, skippedOrderCount)
+    }
+
+    private fun parseOrder(order: JSONObject): Transaction? {
+        val type = when (order.optString("type").trim().lowercase(Locale.ROOT)) {
+            "income", "in" -> TransactionType.INCOME
+            "expense", "out" -> TransactionType.EXPENSE
+            else -> return null
+        }
+        val amount = parseAmount(order.optString("orderAmount"), type) ?: return null
+        val date = order.textField("date")
+        val time = order.textField("time")
+        val happenedAt = if (date == null && time == null) {
+            System.currentTimeMillis()
+        } else {
+            parseDateTime(date, time) ?: return null
+        }
+        return Transaction(
+            amount = amount,
+            type = type,
+            category = normalizeCategory(order.textField("category") ?: "其他", type),
+            note = listOfNotNull(order.textField("itemName"), order.textField("brandName"), order.textField("storeName"))
+                .joinToString(" · ").take(200).ifBlank { null },
+            date = happenedAt,
+        )
+    }
+
+    private fun JSONObject.textField(key: String): String? =
+        optString(key).trim().takeUnless { it.isBlank() || it.equals("null", ignoreCase = true) }
+
+    private fun parseAmount(raw: String, type: TransactionType): Double? {
+        val value = Normalizer.normalize(raw, Normalizer.Form.NFKC).trim().replace('−', '-')
+        val match = amountPattern.matchEntire(value) ?: return null
+        val (leadingSign, currencySign, digits, cents) = match.destructured
+        if (leadingSign.isNotEmpty() && currencySign.isNotEmpty()) return null
+        val sign = leadingSign.ifEmpty { currencySign }
+        if (sign == "-" && type == TransactionType.INCOME) return null
+        if (sign == "+" && type == TransactionType.EXPENSE) return null
+        val decimal = digits.replace(",", "") + if (cents.isNotEmpty()) ".$cents" else ""
+        return decimal.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
     }
 
     /**
@@ -231,6 +250,7 @@ object RecognitionPipeline {
 
         val now = Calendar.getInstance()
         val cal = Calendar.getInstance().apply {
+            isLenient = false
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
@@ -260,19 +280,13 @@ object RecognitionPipeline {
                 cal.set(Calendar.MINUTE, now.get(Calendar.MINUTE))
             }
             else -> {
-                val t = parseHourMinute(timeStr.trim())
-                if (t != null) {
-                    cal.set(Calendar.HOUR_OF_DAY, t.first)
-                    cal.set(Calendar.MINUTE, t.second)
-                    cal.set(Calendar.SECOND, 0)
-                } else {
-                    cal.set(Calendar.HOUR_OF_DAY, now.get(Calendar.HOUR_OF_DAY))
-                    cal.set(Calendar.MINUTE, now.get(Calendar.MINUTE))
-                }
+                val (hour, minute) = parseHourMinute(timeStr.trim()) ?: return null
+                cal.set(Calendar.HOUR_OF_DAY, hour)
+                cal.set(Calendar.MINUTE, minute)
             }
         }
 
-        return cal.timeInMillis
+        return runCatching { cal.timeInMillis }.getOrNull()
     }
 
     private fun parseYearMonthDay(d: String, now: Calendar): Triple<Int, Int, Int>? {
@@ -284,7 +298,7 @@ object RecognitionPipeline {
         // 2025-08-01 / 2025/08/01 / 2025.08.01 / 2025年08月01日
         Regex("""(\d{2,4})[\-/年.](\d{1,2})[\-/月.](\d{1,2})[日]?""").find(d)?.let {
             val (y, m, day) = it.destructured
-            return Triple(y.toYear(now), m.toInt(), day.toInt())
+            return Triple(y.toYear(), m.toInt(), day.toInt())
         }
         // 8月1日 / 8月1号
         Regex("""(\d{1,2})月(\d{1,2})[日号]?""").find(d)?.let {
@@ -349,14 +363,14 @@ object RecognitionPipeline {
 
     private fun parseHourMinute(t: String): Pair<Int, Int>? {
         // 12:08 / 12:08:30 / 12时08分
-        Regex("""(\d{1,2})[:点时](\d{1,2})(?::\d{1,2})?""").find(t)?.let {
-            val (h, m) = it.destructured
-            return Pair(h.toInt().coerceIn(0, 23), m.toInt().coerceIn(0, 59))
-        }
-        return null
+        val match = Regex("""(\d{1,2})[:点时](\d{1,2})(?::[0-5]?\d|分)?""").matchEntire(t) ?: return null
+        val (h, m) = match.destructured
+        val hour = h.toInt()
+        val minute = m.toInt()
+        return if (hour in 0..23 && minute in 0..59) hour to minute else null
     }
 
-    private fun String.toYear(now: Calendar): Int {
+    private fun String.toYear(): Int {
         val y = this.toInt()
         return when {
             y >= 100 -> y
@@ -368,9 +382,9 @@ object RecognitionPipeline {
     /**
      * 内置提示词（代码内置常量，固定写入，用户不可修改）。
      * 重点约束了"什么不是金额"——柜号、重量、时长、条件费率、电话号等数字
-     * 不得当作 orderAmount，避免无关通知被误记成账单。
+     * 不得当作 orderAmount，避免截图中的无关数字被误记成账单。
      */
-    val DEFAULT_PROMPT = """你是订单与账单信息提取引擎。输入可能是截图，或一段通知/短信文本。请从中提取订单与"已发生的"资金变动，输出严格受控的 JSON。
+    val DEFAULT_PROMPT = """你是订单与账单信息提取引擎。请从截图中提取订单与"已发生的"资金变动，输出严格受控的 JSON。
 
 最高优先级规则（不可违反）：
 1. 仅输出纯 JSON。禁止 Markdown、代码块、解释文字。
@@ -406,7 +420,7 @@ object RecognitionPipeline {
 - 条件费率 / 未来才可能收取的费用（如 "1 元/12 小时"、"0.5 元/天"——这是超时后才收，不是已发生交易，禁止填 orderAmount）
 - 电话号码、区号（如 "0571-8833-2211"）
 
-【关键】只有文本明确描述"已付款/已支付/到账/转账/扣款/代付/到付"等真实资金变动时，才填 orderAmount 并生成记账；其余一律 type=none，不要编造。
+【关键】只有截图内容明确显示"已付款/已支付/到账/转账/扣款/代付/到付"等真实资金变动时，才填 orderAmount 并生成记账；其余一律 type=none，不要编造。
 
 示例：
 微信支付：您向XX付款 ¥156.40
@@ -416,5 +430,6 @@ object RecognitionPipeline {
 }
 
 data class RecognizedData(
-    val transactions: List<com.zhaoyi.shizhang.data.Transaction> = emptyList(),
+    val transactions: List<Transaction> = emptyList(),
+    val skippedOrderCount: Int = 0,
 )

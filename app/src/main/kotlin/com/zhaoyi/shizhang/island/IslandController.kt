@@ -23,8 +23,6 @@ object IslandController {
         return Prefs.get(context, Prefs.Category.GENERAL).getString(KEY, MODE_XIAOMI) ?: MODE_XIAOMI
     }
 
-    fun isLive(context: Context) = mode(context) == MODE_LIVE
-
     fun showProgress(context: Context, text: String) {
         when (mode(context)) {
             MODE_LIVE -> LiveUpdateNotifier.showProgress(context, text)
@@ -36,6 +34,7 @@ object IslandController {
     fun dismissProgress(context: Context) {
         IslandNotifier.dismissProgress(context)
         LiveUpdateNotifier.dismissProgress(context)
+        NormalNotifier.dismissProgress(context)
     }
 
     // 记账成功 → 上岛：两种后端都复用各自的岛位 slot 展示结果

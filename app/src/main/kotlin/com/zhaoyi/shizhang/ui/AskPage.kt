@@ -33,7 +33,6 @@ import androidx.compose.ui.graphics.luminance
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import top.yukonga.miuix.kmp.icon.extended.AddCircle
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,9 +57,6 @@ import com.zhaoyi.shizhang.data.Transaction
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Album
-import top.yukonga.miuix.kmp.icon.extended.Send
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -318,7 +314,7 @@ private fun AskHeader(
                 modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 Icon(
-                    imageVector = MiuixIcons.AddCircle,
+                    imageVector = AppIcons.AddCircle,
                     contentDescription = "新对话",
                     tint = MiuixTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp),
@@ -338,7 +334,7 @@ private fun Greeting() {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
-                imageVector = MiuixIcons.Album,
+                imageVector = AppIcons.Album,
                 contentDescription = null,
                 tint = cs.primary,
                 modifier = Modifier.size(18.dp),
@@ -414,7 +410,7 @@ private fun AskInputBar(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = MiuixIcons.Send,
+                imageVector = AppIcons.Send,
                 contentDescription = "发送",
                 tint = if (canSend) Color.White else cs.onSurfaceVariantActions,
                 modifier = Modifier.size(20.dp),

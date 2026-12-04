@@ -1,8 +1,10 @@
 package com.zhaoyi.shizhang
 
+import android.app.ActivityManager
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
-import android.app.ActivityManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -15,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
 import com.zhaoyi.shizhang.ui.MainScreen
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -41,8 +44,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 冷启动来自通知点击：先转发意图，缓冲区会保留到 MainScreen 收集器就绪
-        handleLaunchIntent(intent)
+        // 首次进入时先派发启动动作，恢复 Activity 时沿用界面状态。
+        if (savedInstanceState == null) handleLaunchIntent(intent)
 
         val prefs = Prefs.get(this, Prefs.Category.GENERAL)
         val savedMode = prefs.getString("theme_mode", "system") ?: "system"
@@ -105,19 +108,40 @@ class MainActivity : ComponentActivity() {
         applyHideFromRecents(this, enabled)
     }
 
-    /** App 已在前台时点击通知：系统走 onNewIntent 而非重建。 */
+    /** 已有实例通过 onNewIntent 接收新的通知点击或分享。 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleLaunchIntent(intent)
     }
 
-    /** 把通知点击携带的动作转发出去，交给 MainScreen 处理。 */
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
-        val editTxnId = intent.getStringExtra(EXTRA_EDIT_TXN_ID)
-        if (editTxnId != null) {
-            AppLaunchRequests.send(AppLaunchRequests.OpenEditTxn(editTxnId))
+        when (intent.action) {
+            Intent.ACTION_SEND -> sharedImageUri(intent)?.let { uri ->
+                AppLaunchRequests.send(AppLaunchRequests.OpenSharedImage(uri))
+            }
+            Intent.ACTION_SEND_MULTIPLE -> Unit
+            else -> runCatching { intent.getStringExtra(EXTRA_EDIT_TXN_ID) }.getOrNull()?.let { id ->
+                AppLaunchRequests.send(AppLaunchRequests.OpenEditTxn(id))
+            }
         }
     }
+
+    private fun sharedImageUri(intent: Intent): Uri? {
+        val mimeType = intent.type ?: return null
+        if (!mimeType.startsWith("image/", ignoreCase = true) || mimeType.length == "image/".length) return null
+
+        val stream = runCatching {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        }.getOrNull()?.takeIf { it.isContentUri() }
+        if (stream != null) return stream
+
+        return runCatching {
+            intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+        }.getOrNull()?.takeIf { it.isContentUri() }
+    }
+
+    private fun Uri.isContentUri(): Boolean =
+        scheme == ContentResolver.SCHEME_CONTENT && !authority.isNullOrBlank()
 }

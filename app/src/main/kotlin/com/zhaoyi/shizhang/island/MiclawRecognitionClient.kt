@@ -2,7 +2,7 @@ package com.zhaoyi.shizhang.island
 
 import android.content.Context
 import android.util.Base64
-import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -32,13 +32,11 @@ class MiclawRecognitionClient(private val context: Context) {
         var session = MiclawSessionStore.load(context)
             ?: error("请先登录小米 MiMo 账号（设置页→MiMo登录）")
 
-        try {
         // 尽早并行启动 IPv4 解析（钉死，绕过 IPv6 黑洞），与下方组包并行，避免识别线程被 DNS 阻塞
         RustBridge.awaitMiclawV4()
 
         val payload = buildPayload(imageBytes)
 
-        AppLog.i("Mimo", "发送请求 ${API_URL} 模型=${MODEL} token=${session.serviceToken.take(10)}…")
         // 识别前若连接池已冷，静默暖连接一次，避免首次连接偶发失败
         if (!RustBridge.isWarm()) {
             withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
@@ -47,19 +45,16 @@ class MiclawRecognitionClient(private val context: Context) {
         AppLog.i("Mimo", "HTTP ${resp.first}, bodyLen=${resp.second.length}")
         if (resp.first == 401 && session.canRefresh) {
             AppLog.i("Mimo", "401 尝试 Passport 换票")
-            try {
-                session = MiclawPassportClient.refresh(session)
-                MiclawSessionStore.save(context, session)
-                AppLog.i("Mimo", "换票成功, 重试请求")
-                if (!RustBridge.isWarm()) {
-                    withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
-                }
-                resp = post(session, payload)
+            session = try {
+                withContext(Dispatchers.IO) { MiclawPassportClient.refresh(session) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                AppLog.e("Mimo", "换票失败", e)
-                MiclawSessionStore.clear(context)
-                error("MiMo 登录已过期，请重新登录")
+                AppLog.e("MiMo", "续期失败 (${e.javaClass.simpleName})")
+                error("MiMo 登录续期失败，请检查网络或重新登录")
             }
+            MiclawSessionStore.save(context, session)
+            resp = post(session, payload)
         }
 
         // 服务端图片内容审核误伤（电商页满屏商品图/模特图最常见）：
@@ -76,23 +71,19 @@ class MiclawRecognitionClient(private val context: Context) {
             }
         }
         if (resp.isContentRejected()) {
-            dumpRejected(imageBytes)
             error("图片被小米内容审核拦截，建议截取只含账单的区域后重试")
         }
 
-        if (resp.first !in 200..299) error("MiMo 识别失败：HTTP ${resp.first} ${resp.second.take(300)}")
+        if (resp.first == 401) error("MiMo 登录已过期，请重新登录")
+        if (resp.first !in 200..299) error("MiMo 识别失败（HTTP ${resp.first}）")
         AppLog.i("MiMo", "识别成功, bodyLen=${resp.second.length}")
         return resp.second
-        } catch (e: Exception) {
-            AppLog.e("MiMo", "post 异常: ${e.javaClass.simpleName}: ${e.message} | ${e.stackTraceToString().take(500)}")
-            throw e
-        }
     }
 
     /**
      * 通用对话入口：原样发送调用方组装的 payload（可以携带 tools / tool_choice 等字段）。
      *
-     * 与 [recognizeText] 共用同一套鉴权产物：session 加载、IPv4 预热、暖连接、401 Passport 换票。
+     * 与 [recognize] 共用同一套鉴权产物：session 加载、IPv4 预热、暖连接、401 Passport 换票。
      * 区别只在于 payload 不再固定为识别用的结构，方便「AI 问账」这类多轮工具调用复用。
      */
     suspend fun chatRaw(payload: JSONObject): String {
@@ -153,7 +144,7 @@ class MiclawRecognitionClient(private val context: Context) {
     ): StreamOutcome = withContext(Dispatchers.IO) {
         // 为什么流式在 Kotlin 而不是 Rust：libshizhang_core.so 是预编译产物，没有 cargo/NDK 就重编不了，
         // 在 Rust 里新加 JNI 方法只会让它悬空。查账是前台交互（radio 已热、DNS 已在系统缓存里），
-        // 用 HttpURLConnection 读 SSE 足够稳；截图/通知识别那条链路仍然走 Rust 的钉 IP 方案。
+        // 用 HttpURLConnection 读 SSE 足够稳；截图识别链路仍然走 Rust 的钉 IP 方案。
         payload.put("stream", true)
         val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -291,58 +282,6 @@ class MiclawRecognitionClient(private val context: Context) {
         return runCatching { JSONObject(body) }.getOrNull()
     }
 
-    /**
-     * 纯文本识别（通知正文等）：复用 Rust 桥 [RustBridge.callMiclaw] 走 MiMo 文本接口，
-     * 不附带图片，因此无需图片内容审核净化；鉴权/换票逻辑与 [recognize] 一致。
-     */
-    suspend fun recognizeText(text: String): String {
-        var session = MiclawSessionStore.load(context)
-            ?: error("请先登录小米 MiMo 账号（设置页→MiMo登录）")
-        try {
-            RustBridge.awaitMiclawV4()
-            val payload = buildTextPayload(text)
-            if (!RustBridge.isWarm()) {
-                withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
-            }
-            var resp = post(session, payload)
-            if (resp.first == 401 && session.canRefresh) {
-                AppLog.i("Mimo", "401 尝试 Passport 换票")
-                session = MiclawPassportClient.refresh(session)
-                MiclawSessionStore.save(context, session)
-                if (!RustBridge.isWarm()) {
-                    withContext(Dispatchers.IO) { RustBridge.warmUpMiclaw(session.serviceToken, session.userId, session.cUserId) }
-                }
-                resp = post(session, payload)
-            }
-            if (resp.first !in 200..299) error("MiMo 文本识别失败：HTTP ${resp.first} ${resp.second.take(300)}")
-            return resp.second
-        } catch (e: Exception) {
-            AppLog.e("MiMo", "text post 异常: ${e.javaClass.simpleName}: ${e.message}")
-            throw e
-        }
-    }
-
-    /**
-     * 组装一次纯文本请求体（与 [buildPayload] 同构）：把截图识别的提示词 [DEFAULT_PROMPT]
-     * 作为 text 内容、通知正文作为第二个 text 内容——相当于"把图片换成文字"交给同一套模型，
-     * 因此大模型按账单 JSON 格式返回，无需任何独立提示词。
-     */
-    private fun buildTextPayload(text: String): JSONObject {
-        val content = JSONArray().apply {
-            put(JSONObject().put("type", "text").put("text", RecognitionPipeline.DEFAULT_PROMPT))
-            put(JSONObject().put("type", "text").put("text", text))
-        }
-        return JSONObject().apply {
-            put("model", MODEL)
-            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-            put("temperature", 0)
-            put("max_tokens", 4096)
-            put("stream", false)
-            put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
-            put("response_format", JSONObject().put("type", "json_object"))
-        }
-    }
-
     /** 组装一次多模态请求体（文本提示 + base64 图片） */
     private fun buildPayload(imageBytes: ByteArray): JSONObject {
         val encoded = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
@@ -367,31 +306,17 @@ class MiclawRecognitionClient(private val context: Context) {
         first == 403 && (second.contains("content_policy", true) ||
             second.contains("content moderation", true) || second.contains("30003"))
 
-    /** 把被审核拒绝的原图留一份到 cache/logs/，方便事后确认到底是什么画面触发的（只保留最近一张） */
-    private fun dumpRejected(imageBytes: ByteArray) {
-        try {
-            val dir = java.io.File(context.cacheDir, "logs")
-            dir.mkdirs()
-            java.io.File(dir, "rejected_last.jpg").writeBytes(imageBytes)
-            AppLog.i("Mimo", "已保存被拒图片到 cache/logs/rejected_last.jpg")
-        } catch (_: Exception) {}
-    }
-
     private suspend fun post(session: MiclawSession, payload: JSONObject): Pair<Int, String> {
-        val t0 = System.currentTimeMillis()
-        Log.d("shizhang_dbg", "post -> callMiclaw start")
         val json = try {
             RustBridge.callMiclaw(session.serviceToken, session.userId, session.cUserId, payload.toString())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.d("shizhang_dbg", "post FAILED cost=${System.currentTimeMillis()-t0}ms: ${e.javaClass.simpleName}: ${e.message}")
-            AppLog.e("MiMo", "Rust 调用失败: ${e.javaClass.simpleName}: ${e.message}")
-            val msg = e.message ?: "unknown"
-            // Rust 侧把非 2xx 统一抛成 "HTTP <code>: <body>"，这里解析出真实状态码交给上层分流。
-            // 旧写法是 msg.contains("401")，既漏掉 403，又会被响应体里恰好出现的 "401" 误伤。
+            val msg = e.message.orEmpty()
             HTTP_CODE.find(msg)?.groupValues?.get(1)?.toIntOrNull()?.let { return it to msg }
+            AppLog.e("MiMo", "请求失败 (${e.javaClass.simpleName})")
             throw e
         }
-        Log.d("shizhang_dbg", "post OK cost=${System.currentTimeMillis()-t0}ms")
         return 200 to json
     }
 }

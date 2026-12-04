@@ -1,24 +1,24 @@
 package com.zhaoyi.shizhang
 
+import android.net.Uri
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 
-/**
- * 跨界面传递「通知点击要执行的动作」。
- *
- * 用 extraBufferCapacity 兜住冷启动时「先发后订阅」的时序：MainActivity.onCreate
- * 在 setContent 之前就发送，缓冲区保留，等 MainScreen 的收集器挂上后立刻收到；
- * 已运行时 onNewIntent 发送则直接交给活跃收集器。
- */
+/** 把启动动作交给 MainScreen。冷启动时先入队，界面收到后即从队列移除。 */
 object AppLaunchRequests {
     sealed interface Request
-    /** 点击「记一笔」通知后，打开 App 对应的编辑账单面板（id 为 Transaction.id） */
+
+    /** 通知点击后打开对应的编辑账单面板。 */
     data class OpenEditTxn(val txnId: String) : Request
 
-    // replay=1：每个新订阅者（如深链冷启动时 MainScreen 在 setContent 之后才挂上收集器）
-    // 都能拿到最近一次事件，避免「先发后订阅」导致事件丢失、点了通知只开 App 不弹面板。
-    private val _requests = MutableSharedFlow<Request>(replay = 1, extraBufferCapacity = 4)
-    fun send(req: Request) { _requests.tryEmit(req) }
-    val requests: Flow<Request> = _requests.asSharedFlow()
+    /** 系统分享传入的待确认图片。 */
+    data class OpenSharedImage(val uri: Uri) : Request
+
+    private val pending = Channel<Request>(Channel.BUFFERED)
+    val requests: Flow<Request> = pending.receiveAsFlow()
+
+    fun send(request: Request) {
+        pending.trySend(request)
+    }
 }

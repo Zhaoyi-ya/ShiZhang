@@ -5,12 +5,18 @@ import android.net.Uri
 import com.zhaoyi.shizhang.data.Transaction
 import com.zhaoyi.shizhang.data.TransactionType
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.nio.charset.Charset
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
+import java.util.TimeZone
 import java.util.zip.ZipInputStream
+import kotlin.math.roundToLong
 
 /**
  * 账单导入：适配支付宝（CSV）与微信（XLSX）两种账单。
@@ -33,12 +39,25 @@ data class ParsedBill(
     val skipped: Int,
 )
 
+internal class BillImportException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 object BillImporters {
 
     fun parse(context: Context, uri: Uri, platform: BillPlatform): ParsedBill {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return ParsedBill(emptyList(), 0)
+        val bytes = try {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (error: IOException) {
+            throw BillImportException("无法读取账单文件，请重新选择文件", error)
+        } catch (error: SecurityException) {
+            throw BillImportException("无法读取账单文件，请重新选择文件", error)
+        } ?: throw BillImportException("无法打开账单文件，请重新选择文件")
+        return parse(bytes, platform)
+    }
+
+    internal fun parse(bytes: ByteArray, platform: BillPlatform): ParsedBill {
+        if (bytes.isEmpty()) throw BillImportException("账单文件为空")
         return when (platform) {
-            BillPlatform.WECHAT -> parseRows(readXlsxToRows(bytes))
+            BillPlatform.WECHAT -> parseXlsx(bytes)
             BillPlatform.ALIPAY -> parseRows(readCsvToRows(bytes))
             BillPlatform.GENERIC -> parseGenericRows(readCsvToRows(bytes))
         }
@@ -116,7 +135,7 @@ object BillImporters {
 
     // ---------------------------------------------------------------- XLSX
 
-    private fun readXlsxToRows(bytes: ByteArray): List<List<String>> {
+    private fun parseXlsx(bytes: ByteArray): ParsedBill = try {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var entry = zis.nextEntry
@@ -126,8 +145,27 @@ object BillImporters {
             }
         }
         val shared = parseSharedStrings(entries["xl/sharedStrings.xml"])
-        val sheetName = entries.keys.firstOrNull { it.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) } ?: return emptyList()
-        return parseSheet(entries[sheetName]!!, shared)
+        val sheetName = entries.keys.firstOrNull { it.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) }
+            ?: throw BillImportException("找不到微信账单工作表，请选择 XLSX 文件")
+        val excelEpoch = if (uses1904Dates(entries["xl/workbook.xml"])) EXCEL_1904_EPOCH else EXCEL_1900_EPOCH
+        parseRows(parseSheet(entries.getValue(sheetName), shared), BillDateParser(excelEpoch))
+    } catch (error: IOException) {
+        throw BillImportException("无法读取微信 XLSX 账单，请重新导出文件", error)
+    } catch (error: XmlPullParserException) {
+        throw BillImportException("微信 XLSX 账单格式无效，请重新导出文件", error)
+    }
+
+    private fun uses1904Dates(workbook: ByteArray?): Boolean {
+        if (workbook == null) return false
+        val parser = newPullParser()
+        parser.setInput(ByteArrayInputStream(workbook), "UTF-8")
+        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "workbookPr") {
+                val date1904 = parser.getAttributeValue(null, "date1904")
+                return date1904 == "1" || date1904 == "true"
+            }
+        }
+        return false
     }
 
     private fun parseSharedStrings(bytes: ByteArray?): List<String> {
@@ -227,7 +265,7 @@ object BillImporters {
 
     // ---------------------------------------------------------------- 通用行解析
 
-    private fun parseRows(rows: List<List<String>>): ParsedBill {
+    private fun parseRows(rows: List<List<String>>, dateParser: BillDateParser = BillDateParser()): ParsedBill {
         var headerIdx = -1
         for (i in 0 until minOf(30, rows.size)) {
             val r = rows[i]
@@ -236,16 +274,20 @@ object BillImporters {
                 break
             }
         }
-        if (headerIdx < 0) return ParsedBill(emptyList(), 0)
+        if (headerIdx < 0) {
+            throw BillImportException("找不到账单表头，请选择对应平台导出的原始账单")
+        }
 
         val header = rows[headerIdx]
-        val dateCol = header.indexOfFirst { normalizeKey(it) == "date" }.takeIf { it >= 0 } ?: return ParsedBill(emptyList(), 0)
-        val typeCol = header.indexOfFirst { normalizeKey(it) == "type" }.takeIf { it >= 0 } ?: return ParsedBill(emptyList(), 0)
-        val amountCol = header.indexOfFirst { normalizeKey(it) == "amount" }.takeIf { it >= 0 } ?: return ParsedBill(emptyList(), 0)
+        val dateCol = header.indexOfFirst { normalizeKey(it) == "date" }
+        val typeCol = header.indexOfFirst { normalizeKey(it) == "type" }
+        val amountCol = header.indexOfFirst { normalizeKey(it) == "amount" }
+        if (dateCol < 0 || typeCol < 0 || amountCol < 0) {
+            throw BillImportException("账单表头缺少交易时间、收支或金额列")
+        }
         val categoryCol = header.indexOfFirst { normalizeKey(it) == "category" }.takeIf { it >= 0 } ?: -1
         val noteCols = header.mapIndexedNotNull { i, h -> if (normalizeKey(h) == "note") i else null }
 
-        var inserted = 0
         var skipped = 0
         val out = mutableListOf<ParsedTransaction>()
         for (i in headerIdx + 1 until rows.size) {
@@ -262,10 +304,10 @@ object BillImporters {
 
             val amountRaw = (row.getOrNull(amountCol) ?: "").replace(",", "").replace(" ", "").trim()
             val amount = amountRaw.toDoubleOrNull()
-            if (amount == null || amount <= 0) { skipped++; continue }
+            if (amount == null || !amount.isFinite() || amount <= 0) { skipped++; continue }
 
             val dateRaw = (row.getOrNull(dateCol) ?: "").trim()
-            val date = parseDate(dateRaw)
+            val date = dateParser.parse(dateRaw)
             if (date == null) { skipped++; continue }
 
             val rawCat = if (categoryCol >= 0) (row.getOrNull(categoryCol)?.trim() ?: "") else ""
@@ -276,7 +318,6 @@ object BillImporters {
             val note = noteText.takeIf { it.isNotBlank() }
 
             out.add(ParsedTransaction(date, type, amount, category, note))
-            inserted++
         }
         return ParsedBill(out, skipped)
     }
@@ -286,7 +327,7 @@ object BillImporters {
      * 由「拾账通用账单导入」脚本生成，分类已预先映射，直接采用字符串。
      */
     private fun parseGenericRows(rows: List<List<String>>): ParsedBill {
-        if (rows.isEmpty()) return ParsedBill(emptyList(), 0)
+        if (rows.isEmpty()) throw BillImportException("账单文件为空")
         var data = rows
         val first = rows.first().map { it.trim() }
         val hasHeader = first.getOrNull(0)?.contains("类型") == true
@@ -294,7 +335,7 @@ object BillImporters {
             || first.getOrNull(2)?.contains("分类") == true
         if (hasHeader) data = rows.drop(1)
 
-        var inserted = 0
+        val dateParser = BillDateParser()
         var skipped = 0
         val out = mutableListOf<ParsedTransaction>()
         for (row in data) {
@@ -306,44 +347,55 @@ object BillImporters {
                 else -> { skipped++; continue }
             }
             val amount = row[1].replace(",", "").replace(" ", "").trim().toDoubleOrNull()
-            if (amount == null || amount <= 0) { skipped++; continue }
+            if (amount == null || !amount.isFinite() || amount <= 0) { skipped++; continue }
             val category = row.getOrNull(2)?.trim()?.takeIf { it.isNotBlank() } ?: "其他"
-            val date = parseDate(row.getOrNull(3)?.trim() ?: "")
+            val date = dateParser.parse(row.getOrNull(3)?.trim() ?: "")
             if (date == null) { skipped++; continue }
             val note = row.getOrNull(4)?.trim()?.takeIf { it.isNotBlank() && it != "/" }
             out.add(ParsedTransaction(date, type, amount, category, note))
-            inserted++
+        }
+        val emptyWithHeader = data.isEmpty() && first.size >= 4 &&
+            normalizeKey(first[0]) == "type" && normalizeKey(first[1]) == "amount" && normalizeKey(first[3]) == "date"
+        if (out.isEmpty() && !emptyWithHeader) {
+            throw BillImportException("找不到可导入的账单，请检查通用 CSV 的类型、金额和日期列")
         }
         return ParsedBill(out, skipped)
     }
 
-    /** 微信日期列为 Excel 序列号（数字），其余平台为字符串；两者都兼容 */
-    private fun parseDate(raw: String): Long? {
-        if (raw.isEmpty()) return null
-        // 数字序列号：范围大致 20000~80000（对应 1954~2064 年）
-        val serial = raw.toDoubleOrNull()
-        if (serial != null && serial > 20000 && serial < 80000) {
-            val days = serial.toLong()
-            val frac = ((serial - days) * 86400000.0).toLong()
-            return (days - 25569L) * 86400000L + frac
-        }
-        // 字符串日期：尝试若干常见格式
-        for (fmt in DATE_FORMATS) {
-            try {
-                val d = fmt.parse(raw)
-                if (d != null) return d.time
-            } catch (_: Exception) { }
-        }
-        return null
-    }
+    private val EXCEL_1900_EPOCH = LocalDate.of(1899, 12, 30)
+    private val EXCEL_1904_EPOCH = LocalDate.of(1904, 1, 1)
+    private const val MILLIS_PER_DAY = 86_400_000L
 
-    private val DATE_FORMATS = listOf(
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US),
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US),
-        SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.US),
-        SimpleDateFormat("yyyy-MM-dd", Locale.US),
-        SimpleDateFormat("yyyy/MM/dd", Locale.US),
-    )
+    private class BillDateParser(private val excelEpoch: LocalDate? = null) {
+        private val zone = ZoneId.systemDefault()
+        private val dateFormats = listOf(
+            "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd",
+        ).map { pattern ->
+            SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone(zone) }
+        }
+
+        fun parse(raw: String): Long? {
+            if (raw.isEmpty()) return null
+            val serial = raw.toDoubleOrNull()
+            if (serial != null && serial > 20000 && serial < 80000) {
+                val days = serial.toLong()
+                val fractionalMillis = (serial - days) * MILLIS_PER_DAY
+                if (excelEpoch == null) {
+                    // 兼容 CSV 中早期支持的数字日期。
+                    return (days - 25569L) * MILLIS_PER_DAY + fractionalMillis.toLong()
+                }
+                // XLSX 的小数部分表示当地时钟时间，精确到毫秒再换算为时间戳。
+                val millis = fractionalMillis.roundToLong()
+                return excelEpoch.plusDays(days).atStartOfDay().plusNanos(millis * 1_000_000L)
+                    .atZone(zone).toInstant().toEpochMilli()
+            }
+            for (format in dateFormats) {
+                val parsed = try { format.parse(raw) } catch (_: java.text.ParseException) { null }
+                if (parsed != null) return parsed.time
+            }
+            return null
+        }
+    }
 
     /**
      * 将表头文本规范化为字段 key，顺序敏感（先匹配更具体的「分类/类型」再匹配「类型/收支」）。
@@ -352,7 +404,6 @@ object BillImporters {
     private fun normalizeKey(raw: String): String? {
         val s = raw.trim()
         if (s.isEmpty()) return null
-        val noSpace = s.replace(Regex("\\s+"), "")
 
         if (containsAny(s, listOf("日期", "时间", "交易时间", "账单时间", "创建时间"))) return "date"
         if (containsAny(s, listOf("金额", "金额(元)", "交易金额", "变动金额", "收支金额"))) return "amount"

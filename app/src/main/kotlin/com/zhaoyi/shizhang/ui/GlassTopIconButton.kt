@@ -10,24 +10,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShadows
 
-/**
- * 顶栏圆形按钮（返回 / 搜索 / 全选 / 删除）。
- *
- * 不用 `GlassIconButton`，因为它把描边按 `keepMaterial` 传，而顶栏外 `floating` 恒为 true、
- * `keepMaterial` 恒为 true —— 于是顶部的"无背景"只靠 alpha 缩放，`BlendMode.Plus` 的
- * bloom 描边会留下一圈高光，来回滚动后更明显。
- *
- * 这里改为**自己决定挂不挂玻璃修饰符**：
- * - 顶部（surfaceAlpha 接近 0）→ 完全不挂 `Modifier.glass`，只有一个图标，绝对干净；
- * - 滚动后 → 挂上玻璃，参数逐项对齐官方按钮在顶栏内的渲染
- *   （style = GlassDefaults.Style、puredThinGlass、SmallLight/SmallDark 描边、shading = false）。
- */
+private val TopButtonShadow = GlassShadows.Regular
+private val TopButtonLayerOutsets = with(TopButtonShadow) {
+    val sourceDensity = GlassDefaults.SourceDensity
+    LayerOutsets(
+        left = ((radius - offsetX) / sourceDensity).dp,
+        top = ((radius - offsetY) / sourceDensity).dp,
+        right = ((radius + offsetX) / sourceDensity).dp,
+        bottom = ((radius + offsetY) / sourceDensity).dp,
+    )
+}
+
+/** 顶栏圆形按钮。标题折叠时，玻璃背景跟随滚动状态淡入淡出。 */
 @Composable
 internal fun GlassTopIconButton(
     onClick: () -> Unit,
@@ -41,23 +44,25 @@ internal fun GlassTopIconButton(
     )
     val size = GlassTopAppBarDefaults.ButtonSize
     Box(Modifier.size(size)) {
-        // 背景层：只在标题折叠后显现，纯绘制。它内部的 clickable(onClick={}) 在下方，
-        // 点击会被上层前景的点击层拦截，所以这里不会吃掉点击。
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer { alpha = surfaceAlpha },
+                .graphicsLayer {
+                    alpha = surfaceAlpha
+                    // 淡入淡出时的离屏缓冲区需要容纳完整的圆形阴影。
+                    outsets = TopButtonLayerOutsets
+                },
         ) {
             if (backdrop != null) {
                 GlassIconButton(
                     onClick = {},
                     backdrop = backdrop,
                     size = size,
+                    shadow = TopButtonShadow,
                 ) {}
             }
         }
-        // 点击与按压反馈跟着图标走：始终存在的整块圆形区域，与背景是否显现无关。
-        // 按圆形裁剪，避免只包图标时出现"正方形、仅图标大小"的 ripple。
+        // 圆形点击区域在背景淡入淡出时始终可用。
         Box(
             modifier = Modifier
                 .matchParentSize()
