@@ -1,5 +1,7 @@
 package com.zhaoyi.shizhang.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private class DaySummary {
+    val rows = mutableListOf<Transaction>()
+    var income = 0.0
+    var expense = 0.0
+}
+
 @Composable
 fun LedgerPage(
     viewModel: MainViewModel,
@@ -66,12 +74,20 @@ fun LedgerPage(
     searchExpanded: Boolean = false,
     onSearchClick: () -> Unit = {},
     onBillPhotoClick: () -> Unit,
+    recognizingPhoto: Boolean,
+    canRelease: () -> Boolean,
     enableBlur: Boolean = true,
     blurStyle: String = "progressive"
 ) {
-    val transactions by viewModel.transactions.collectAsState()
+    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     var editingTx by remember { mutableStateOf<Transaction?>(null) }
     var showEditTx by remember { mutableStateOf(false) }
+    val host = androidx.compose.ui.platform.LocalContext.current as? com.zhaoyi.shizhang.MainActivity
+    val canReleaseNow by androidx.compose.runtime.rememberUpdatedState(canRelease)
+    androidx.compose.runtime.DisposableEffect(host) {
+        host?.idleLedger = { !showEditTx && canReleaseNow() }
+        onDispose { host?.idleLedger = null }
+    }
 
     // 点击「记一笔」通知后，打开对应账单的编辑面板（方便识别出错时立即改正）
     LaunchedEffect(pendingEditTxnId, transactions) {
@@ -85,31 +101,31 @@ fun LedgerPage(
         }
     }
 
-    val dayFormat = remember { SimpleDateFormat("M月d日 EEEE", Locale.getDefault()) }
-    val monthFormat = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()) }
-    val fullDayFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
-
-    // 「当前月份/今天」很便宜，每次重算；重的是全表过滤与分组，用 transactions 做 key 缓存
-    val thisMonth = monthFormat.format(Date())
-    val today = fullDayFormat.format(Date())
-    val monthStats = remember(transactions, thisMonth) {
-        val monthTx = transactions.filter { monthFormat.format(Date(it.date)) == thisMonth }
-        val income = monthTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
-        val expense = monthTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
-        income to expense
+    val zone = java.time.ZoneId.systemDefault()
+    val today = java.time.LocalDate.now(zone)
+    val dayFormat = remember { java.time.format.DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.getDefault()) }
+    // Room already returns descending timestamps. Reuse that order and compute each day's totals once.
+    val dayGroups = remember(transactions, zone) {
+        val groups = linkedMapOf<java.time.LocalDate, DaySummary>()
+        for (t in transactions) {
+            val day = java.time.Instant.ofEpochMilli(t.date).atZone(zone).toLocalDate()
+            val group = groups.getOrPut(day) { DaySummary() }
+            group.rows.add(t)
+            if (t.type == TransactionType.INCOME) group.income += t.amount else group.expense += t.amount
+        }
+        groups
     }
-    val income = monthStats.first
-    val expense = monthStats.second
-    val todayExpense = remember(transactions, today) {
-        transactions.filter {
-            fullDayFormat.format(Date(it.date)) == today && it.type == TransactionType.EXPENSE
-        }.sumOf { it.amount }
-    }
-
-    val dayGroups = remember(transactions) {
-        transactions
-            .groupBy { fullDayFormat.format(Date(it.date)) }
-            .toSortedMap(compareByDescending { it })
+    val todayExpense = dayGroups[today]?.expense ?: 0.0
+    val (income, expense) = remember(dayGroups, today) {
+        var received = 0.0
+        var spent = 0.0
+        for ((day, group) in dayGroups) {
+            if (day.year == today.year && day.month == today.month) {
+                received += group.income
+                spent += group.expense
+            }
+        }
+        received to spent
     }
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -121,7 +137,7 @@ fun LedgerPage(
     // rememberBlurBackdrop + BlurredBar 模式。
     val surfaceColor = MiuixTheme.colorScheme.surface
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
-        rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
+        rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
     val blurActive = backdrop != null
     val hazeState = rememberHazeState()
@@ -150,7 +166,11 @@ fun LedgerPage(
                                     backdrop = backdrop,
                                     scrolled = listState.canScrollBackward,
                                 ) {
-                                    Icon(AppIcons.Album, contentDescription = "从相册识别账单")
+                                    if (recognizingPhoto) {
+                                        top.yukonga.miuix.kmp.basic.CircularProgressIndicator(size = 22.dp)
+                                    } else {
+                                        Icon(AppIcons.Album, contentDescription = "从相册识别账单")
+                                    }
                                 }
                                 GlassTopIconButton(
                                     onClick = onSearchClick,
@@ -204,14 +224,13 @@ fun LedgerPage(
                     }
                 } else {
                     // 一天一张卡片：日期与当日收支作为卡片头部，当日流水收进同一张卡
-                    dayGroups.forEach { (day, list) ->
+                    dayGroups.forEach { (day, group) ->
                         item(key = "day_$day") {
-                            val d = runCatching { fullDayFormat.parse(day) }.getOrNull()
                             DayCard(
-                                dayLabel = if (d != null) dayFormat.format(d) else day,
-                                dayIncome = list.filter { it.type == TransactionType.INCOME }.sumOf { it.amount },
-                                dayExpense = list.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount },
-                                list = list,
+                                dayLabel = day.format(dayFormat),
+                                dayIncome = group.income,
+                                dayExpense = group.expense,
+                                list = group.rows,
                                 multiSelect = multiSelect,
                                 selectedIds = selectedIds,
                                 onEnterMultiSelect = onEnterMultiSelect,

@@ -28,8 +28,63 @@ import org.json.JSONObject
 object IslandNotifier {
 
     private const val CHANNEL_ID = "shizhang_island"
+    private const val PHOTO_ID = 16221
+    const val OPEN_PHOTO = "com.zhaoyi.shizhang.OPEN_PHOTO"
+
+    fun clearPhoto(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(PHOTO_ID)
+    }
+
+    /** Independent from screenshot progress, which ScreenCaptureService clears on exit. */
+    fun photoStatus(context: Context, resultCount: Int? = null): Boolean = runCatching {
+        ensureChannel(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled() ||
+            manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
+        val running = resultCount == null
+        val title = when (resultCount) {
+            null -> "识别中"
+            0 -> "图片识别失败"
+            else -> "待核对 $resultCount 笔"
+        }
+        val intent = Intent(context, MainActivity::class.java).setAction(OPEN_PHOTO)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val tap = PendingIntent.getActivity(context, PHOTO_ID, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val builder = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher).setContentTitle(title)
+            .setContentText(if (running) "正在识别相册账单，点按查看进度" else "点按返回拾账查看结果")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(tap).setOnlyAlertOnce(true).setShowWhen(false)
+            .setOngoing(running).setAutoCancel(!running).setTimeoutAfter(if (running) 120_000L else 600_000L)
+        if (running) builder.setProgress(0, 0, true).setCategory(Notification.CATEGORY_PROGRESS)
+        when (IslandController.mode(context)) {
+            IslandController.MODE_XIAOMI -> {
+                val label = when (resultCount) {
+                    null -> "查看进度"
+                    0 -> "查看原因"
+                    else -> "核对账单"
+                }
+                val detail = when (resultCount) {
+                    null -> "正在识别相册账单"
+                    0 -> "返回拾账查看详情"
+                    else -> "确认后才会保存到账本"
+                }
+                val focus = buildProgressFocusParam(title, detail, label)
+                builder.setOngoing(true)
+                    .addExtras(buildExtras(focus, context, tap, ACTION_PHOTO, label))
+                    .addAction(R.mipmap.ic_launcher, label, tap)
+            }
+            IslandController.MODE_LIVE -> if (running) LiveUpdateNotifier.requestPromoted(builder)
+        }
+        manager.notify(PHOTO_ID, builder.build())
+        true
+    }.getOrDefault(false)
+
     private const val ID_BASE = 7100
     /** 岛展开态「编辑」按钮的 Action key，与 JSON 里 hintInfo.actionInfo.action 对应 */
+    private const val ACTION_PHOTO = "miui.focus.action_shizhang_photo"
     private const val ACTION_EDIT = "miui.focus.action_shizhang_edit"
 
     // ── 对外 API ──
@@ -135,11 +190,17 @@ object IslandNotifier {
      *
      * 岛内展示：左 [图标] 右 [text]。
      */
-    private fun buildProgressFocusParam(text: String): String {
+    private fun buildProgressFocusParam(text: String, detail: String? = null, label: String? = null): String {
         val appIcon = "miui.focus.pic_icon_main"
         val param = JSONObject().put("param_v2", JSONObject().apply {
             put("protocol", 3)
             put("ticker", text)
+            if (detail != null && label != null) {
+                put("business", "shizhang_photo")
+                put("baseInfo", JSONObject().put("type", 2).put("title", text).put("content", detail))
+                put("hintInfo", JSONObject().put("type", 1).put("title", label)
+                    .put("actionInfo", JSONObject().put("action", ACTION_PHOTO)))
+            }
             put("tickerPic", "miui.focus.pic_app")
             put("param_island", JSONObject().apply {
                 put("islandProperty", 1)
@@ -185,6 +246,8 @@ object IslandNotifier {
         paramJson: String,
         context: Context,
         editIntent: PendingIntent? = null,
+        actionKey: String = ACTION_EDIT,
+        actionLabel: String = "编辑账单",
     ): android.os.Bundle {
         val appIcon = android.graphics.drawable.Icon.createWithResource(context, R.mipmap.ic_launcher)
         val pics = android.os.Bundle().apply {
@@ -198,10 +261,10 @@ object IslandNotifier {
             // hintInfo.actionInfo.action 一致。用 Notification.Action + getActivity 一步进编辑页。
             if (editIntent != null) {
                 val editAction = Notification.Action.Builder(
-                    appIcon, "编辑账单", editIntent,
+                    appIcon, actionLabel, editIntent,
                 ).build()
                 putBundle("miui.focus.actions", android.os.Bundle().apply {
-                    putParcelable(ACTION_EDIT, editAction)
+                    putParcelable(actionKey, editAction)
                 })
             }
         }

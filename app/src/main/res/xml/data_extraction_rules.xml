@@ -2,11 +2,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="general.xml" />
+        <exclude domain="sharedpref" path="quark.xml" />
         <exclude domain="sharedpref" path="miclaw_session.xml" />
         <exclude domain="sharedpref" path="recognition.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="general.xml" />
+        <exclude domain="sharedpref" path="quark.xml" />
         <exclude domain="sharedpref" path="miclaw_session.xml" />
         <exclude domain="sharedpref" path="recognition.xml" />
     </device-transfer>

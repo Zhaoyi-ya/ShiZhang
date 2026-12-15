@@ -1,5 +1,7 @@
 package com.zhaoyi.shizhang.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,10 +84,12 @@ fun AskPage(
 ) {
     // 自己收集账单：若由 MainScreen 顶层收集再传入，任何一次账单变化都会重组整个 Pager
     // （连带 4 个 tab 的内容 lambda），切页时的卡顿会明显放大。
-    val transactions by mainViewModel.transactions.collectAsState()
+    val transactions by mainViewModel.transactions.collectAsStateWithLifecycle()
     val turns by askViewModel.turns.collectAsState()
     val loading by askViewModel.loading.collectAsState()
-    var question by remember { mutableStateOf("") }
+    val host = androidx.compose.ui.platform.LocalContext.current as? com.zhaoyi.shizhang.MainActivity
+    androidx.compose.runtime.SideEffect { host?.hasConversation = turns.isNotEmpty() || loading }
+    var question by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
 
     // 三个写操作有任意一个才构造通道；都没有时 LedgerTools 会返回"只读模式"
     val actions = remember(onInsert, onUpdate, onDelete) {
@@ -99,8 +103,8 @@ fun AskPage(
     val listState = rememberLazyListState()
     val lastAnswerLength = turns.lastOrNull()?.answer?.length ?: 0
     // 新问题 / 新增量到达时贴到底部，跟随流式输出
-    LaunchedEffect(turns.size, lastAnswerLength, loading) {
-        if (turns.isNotEmpty()) {
+    LaunchedEffect(isVisible, turns.size, lastAnswerLength, loading) {
+        if (isVisible && turns.isNotEmpty()) {
             runCatching { listState.animateScrollToItem(turns.lastIndex) }
         }
     }
@@ -118,7 +122,7 @@ fun AskPage(
     val surfaceColor = MiuixTheme.colorScheme.surface
     val blurOn = isRuntimeShaderSupported()
     val backdrop = if (blurOn) {
-        rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
+        rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
     val blurActive = backdrop != null
     val useProgressive = blurActive

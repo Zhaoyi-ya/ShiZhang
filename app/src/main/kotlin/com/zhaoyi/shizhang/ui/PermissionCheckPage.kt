@@ -66,7 +66,7 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val blurSupported = isRuntimeShaderSupported()
     val blurOn = enableBlur && blurSupported
     val surface = MiuixTheme.colorScheme.surface
-    val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    val backdrop = rememberLayerBackdrop(backgroundColor = surface)
     val barColor = if (blurOn) Color.Transparent else surface
     // 渐进模糊：内容层 hazeSource 采样，顶栏 hazeEffect 从上到下递减
     val hazeState = rememberHazeState()

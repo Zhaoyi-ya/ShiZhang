@@ -147,7 +147,7 @@ object LiveUpdateNotifier {
      * EXTRA_REQUEST_PROMOTED_ONGOING 仅 Android 16(API 36, BAKLAVA) 及以上识别，
      * 低版本忽略该 extra，退化为普通常驻通知。
      */
-    private fun requestPromoted(builder: NotificationCompat.Builder) {
+    internal fun requestPromoted(builder: NotificationCompat.Builder) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             builder.addExtras(Bundle().apply {
                 putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true)

@@ -38,10 +38,7 @@ fun LicensePage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val blurSupported = isRuntimeShaderSupported()
     val blurOn = enableBlur && blurSupported
     val surface = MiuixTheme.colorScheme.surface
-    val backdrop = rememberLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    val backdrop = rememberLayerBackdrop(backgroundColor = surface)
     val barColor = if (blurOn) Color.Transparent else surface
     val hazeState = rememberHazeState()
     val useProgressive = blurOn

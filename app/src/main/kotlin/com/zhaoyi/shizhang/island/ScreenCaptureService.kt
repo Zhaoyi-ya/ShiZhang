@@ -78,7 +78,10 @@ class ScreenCaptureService : Service() {
                 }
                 val bitmap = captured ?: error("截图失败，请检查截图权限后重试")
                 IslandController.showProgress(applicationContext, "识别中")
-                recognize(bitmap)
+                val jpeg = withContext(Dispatchers.Default) { bitmap.toUploadJpeg() }
+                bitmap.recycle()
+                captured = null
+                recognize(jpeg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -130,8 +133,7 @@ class ScreenCaptureService : Service() {
         return null
     }
 
-    private suspend fun recognize(bitmap: Bitmap) {
-        val jpeg = withContext(Dispatchers.Default) { bitmap.toUploadJpeg() }
+    private suspend fun recognize(jpeg: ByteArray) {
         val data = RecognitionPipeline.recognize(applicationContext, jpeg)
         val transactions = data.transactions
         val skipped = data.skippedOrderCount

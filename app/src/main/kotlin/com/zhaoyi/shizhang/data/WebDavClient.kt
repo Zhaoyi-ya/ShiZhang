@@ -78,7 +78,7 @@ class WebDavClient(
     /** 家庭 NAS 常见自签证书，开启后不校验证书链 */
     private val trustAll: Boolean = false,
     private val uploadMode: WebDavUploadMode = WebDavUploadMode.STANDARD,
-) {
+) : BackupProvider {
     data class RemoteFile(
         val name: String,
         val size: Long,
@@ -126,12 +126,12 @@ class WebDavClient(
     private fun requestBuilder(url: HttpUrl): Request.Builder = Request.Builder().url(url)
         .header("Authorization", Credentials.basic(user, password, if (uploadMode == WebDavUploadMode.OPENLIST_STREAM) Charsets.UTF_8 else Charsets.ISO_8859_1))
 
-    suspend fun test(logFailure: Boolean = true): Result<Unit> = operation("连接检查", logFailure) {
+    override suspend fun test(logFailure: Boolean): Result<Unit> = operation("连接检查", logFailure) {
         validateAddress(base, uploadMode)?.let { throw WebDavRequestException(it, retryable = false) }
         if (!directoryExists(emptyList())) throw webDavHttpFailure("检查目录", 404)
     }
 
-    suspend fun ensureDir(dir: String): Result<Unit> = operation("备份目录") {
+    override suspend fun ensureDir(dir: String): Result<Unit> = operation("备份目录") {
         val parts = pathParts(dir)
         if (parts.isEmpty() || directoryExists(parts)) return@operation
         for (size in 1..parts.size) {
@@ -156,7 +156,7 @@ class WebDavClient(
         }
     }
 
-    suspend fun upload(dir: String, name: String, content: String): Result<Unit> = operation("上传") {
+    override suspend fun upload(dir: String, name: String, content: String, digest: String): Result<String> = operation("上传") {
         val path = pathParts(dir) + name
         if (uploadMode == WebDavUploadMode.OPENLIST_STREAM) {
             openList.upload(path, content)
@@ -170,9 +170,10 @@ class WebDavClient(
                 if (!response.isSuccessful) throw webDavHttpFailure("WebDAV 上传", response.code)
             }
         }
+        name
     }
 
-    suspend fun download(dir: String, name: String): Result<String> = operation("下载") {
+    override suspend fun download(dir: String, name: String): Result<String> = operation("下载") {
         val request = requestBuilder(openUrl(pathParts(dir) + name)).get().build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw webDavHttpFailure("下载", response.code)
@@ -180,14 +181,14 @@ class WebDavClient(
         }
     }
 
-    suspend fun delete(dir: String, name: String): Result<Unit> = operation("清理旧备份") {
+    override suspend fun delete(dir: String, name: String): Result<Unit> = operation("清理旧备份") {
         val request = requestBuilder(openUrl(pathParts(dir) + name)).delete().build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful && response.code != 404) throw webDavHttpFailure("清理旧备份", response.code)
         }
     }
 
-    suspend fun list(dir: String): Result<List<RemoteFile>> = operation("列目录") {
+    override suspend fun list(dir: String): Result<List<RemoteFile>> = operation("列目录") {
         val (code, xml) = propFind(openUrl(pathParts(dir)), "1", PROPFIND_LIST)
         if (code !in 200..299) throw webDavHttpFailure("列目录", code)
         parseMultiStatus(xml)

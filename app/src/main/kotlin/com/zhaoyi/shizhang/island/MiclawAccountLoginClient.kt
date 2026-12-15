@@ -16,7 +16,7 @@ class MiclawAccountLoginClient {
     sealed interface Outcome {
         data class Authenticated(val session: MiclawSession) : Outcome
         data class CaptchaRequired(val imageBytes: ByteArray) : Outcome
-        data class TwoFactorRequired(val options: List<Int>) : Outcome
+        data class TwoFactorRequired(val method: XiaomiVerification) : Outcome
         data class Failed(val message: String) : Outcome
     }
 
@@ -42,8 +42,9 @@ class MiclawAccountLoginClient {
             val options = list.optJSONArray("options")?.let { arr ->
                 buildList { repeat(arr.length()) { add(arr.optInt(it)) } }.filter { it > 0 }
             } ?: emptyList()
-            return if (options.isEmpty()) Outcome.Failed("二次验证未返回可用方式")
-            else Outcome.TwoFactorRequired(options)
+            val method = XiaomiVerification.select(options)
+                ?: return Outcome.Failed("小米本次未提供短信或邮箱验证，请先在小米账号中心完成安全验证后重试")
+            return Outcome.TwoFactorRequired(method)
         }
         val code = json.optInt("code", -1)
         if (code != 0) return Outcome.Failed(errMsg(json, "登录失败", code))
@@ -57,19 +58,17 @@ class MiclawAccountLoginClient {
      * 返回 [Result] 而不是抛异常：调用方在协程里，未捕获的异常会直接把 App 干掉
      * （真机上 code=20024 就是这么崩的）。业务失败、参数不支持都收进 Result。
      */
-    fun sendTicket(flag: Int): Result<Unit> = runCatching {
-        check(flag == PHONE_FLAG || flag == EMAIL_FLAG) { "不支持的验证方式" }
-        val r = postForm("$ACCOUNT_HOST/${if (flag == PHONE_FLAG) "identity/auth/sendPhoneTicket" else "identity/auth/sendEmailTicket"}?_dc=${System.currentTimeMillis()}",
+    fun sendTicket(method: XiaomiVerification): Result<Unit> = runCatching {
+        val r = postForm("$ACCOUNT_HOST/identity/auth/send${method.channel}Ticket?_dc=${System.currentTimeMillis()}",
             mapOf("_json" to "true", "retry" to "0", "icode" to "")).json()
         check(r.optInt("code", -1) == 0) { errMsg(r, "发送验证码失败", r.optInt("code", -1)) }
     }
 
-    fun verifyTicket(flag: Int, ticket: String): Outcome {
+    fun verifyTicket(method: XiaomiVerification, ticket: String): Outcome {
         check(pendingAccount.isNotBlank()) { "登录状态已失效" }
-        val verifyUrl = "$ACCOUNT_HOST/${
-            if (flag == PHONE_FLAG) "identity/auth/verifyPhone" else "identity/auth/verifyEmail"
-        }?_dc=${System.currentTimeMillis()}"
-        val v = postForm(verifyUrl, mapOf("_flag" to flag.toString(), "ticket" to ticket.trim(), "trust" to "true", "_json" to "true")).json()
+        if (ticket.isBlank()) return Outcome.Failed("请输入验证码")
+        val verifyUrl = "$ACCOUNT_HOST/identity/auth/verify${method.channel}?_dc=${System.currentTimeMillis()}"
+        val v = postForm(verifyUrl, mapOf("_flag" to method.flag.toString(), "ticket" to ticket.trim(), "trust" to "true", "_json" to "true")).json()
         val code = v.optInt("code", -1)
         if (code != 0) return Outcome.Failed(errMsg(v, "验证失败", code))
         v.optString("location").takeIf(String::isNotBlank)?.let(::followRedirects)
@@ -132,8 +131,6 @@ class MiclawAccountLoginClient {
     companion object {
         const val ACCOUNT_HOST = "https://account.xiaomi.com"
         const val SERVICE_LOGIN_AUTH2 = "$ACCOUNT_HOST/pass/serviceLoginAuth2"
-        const val PHONE_FLAG = 4
-        const val EMAIL_FLAG = 8
         const val UA = "Dalvik/2.1.0 (Linux; U; Android 16; 2509FPN0BC Build/BP2A.250605.031.A3)"
         fun encode(v: String) = URLEncoder.encode(v, "UTF-8")
         fun resolve(base: String, target: String) = URI(base).resolve(target).toString()

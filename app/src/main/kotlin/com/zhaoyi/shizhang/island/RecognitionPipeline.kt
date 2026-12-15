@@ -55,7 +55,7 @@ object RecognitionPipeline {
 
     private const val SYSTEM_PROMPT = "你是订单与账单信息提取引擎。你必须只输出 JSON，不能输出 Markdown。"
 
-    suspend fun recognize(context: Context, imageBytes: ByteArray): RecognizedData =
+    suspend fun recognize(context: Context, imageBytes: ByteArray, onParsing: (() -> Unit)? = null): RecognizedData =
         withContext(Dispatchers.IO) {
             if (isMimoBackend(context)) {
                 val session = MiclawSessionStore.load(context)
@@ -63,6 +63,7 @@ object RecognitionPipeline {
                     AppLog.i("识别", "使用 MiMo 后端")
                     val client = MiclawRecognitionClient(context)
                     val response = client.recognize(imageBytes)
+                    if (onParsing != null) withContext(Dispatchers.Main) { onParsing() }
                     return@withContext parseOrders(response)
                 }
                 error("未登录小米 MiMo，请先在「设置 → 大模型配置」中登录")
@@ -86,18 +87,20 @@ object RecognitionPipeline {
                 put("temperature", 0)
                 put("response_format", JSONObject().put("type", "json_object"))
             }
-            parseOrders(post(config.apiUrl, config.apiKey, payload))
+            val response = post(config.apiUrl, config.apiKey, payload)
+            if (onParsing != null) withContext(Dispatchers.Main) { onParsing() }
+            parseOrders(response)
         }
 
     /** 当前是否选择「小米 MiMo」后端（默认 mimo，保持原行为）。 */
     internal fun isMimoBackend(context: Context): Boolean {
-        val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
+        val prefs = com.zhaoyi.shizhang.SecurePrefs.open(context, "recognition")
         return prefs.getString("recognition_backend", "mimo") != "openai"
     }
 
     /** 读取 OpenAI 兼容后端的接口配置，未配置 API 地址 / 模型 / Key 时直接报错。 */
     internal fun readOpenAiConfig(context: Context): OpenAiConfig {
-        val prefs = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
+        val prefs = com.zhaoyi.shizhang.SecurePrefs.open(context, "recognition")
         val apiUrl = prefs.getString("api_url", "")!!
         val apiKey = prefs.getString("api_key", "")!!
         val model = prefs.getString("model", "")!!
@@ -391,6 +394,7 @@ object RecognitionPipeline {
 2. 非必填字段无法识别时返回 ""。
 3. 数字、字母、大小写逐字符保留。
 4. 多笔相互独立的记录逐条写入 orders 数组；单笔则只有一个元素；不要合并、不要只取其中一笔。
+5. 账单按日期分组时，每笔沿用所属分组标题的日期，遇到下一日期标题立即切换；每日收支合计、月度汇总和余额不单独记账。
 
 返回格式：
 {"orders":[{"type":"<income|expense|none>","brandName":"","storeName":"","orderAmount":"","itemName":"","category":"","date":"","time":""}]}

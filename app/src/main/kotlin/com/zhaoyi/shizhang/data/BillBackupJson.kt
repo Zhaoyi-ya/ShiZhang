@@ -1,7 +1,7 @@
 package com.zhaoyi.shizhang.data
 
-import org.json.JSONArray
-import org.json.JSONObject
+import android.util.JsonReader
+import android.util.JsonToken
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,27 +31,23 @@ object BillBackupJson {
         transactions: List<Transaction>,
         now: Long = System.currentTimeMillis(),
     ): String {
-        val arr = JSONArray()
-        transactions.forEach { t ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", t.id)
-                    put("amount", t.amount)
-                    put("type", t.type.name)
-                    put("category", t.category)
-                    put("note", t.note ?: JSONObject.NULL)
-                    put("date", t.date)
-                    put("createdAt", t.createdAt)
-                }
-            )
-        }
+        val buffer = java.io.StringWriter()
+        writeSnapshot(transactions, now, buffer)
+        return buffer.toString()
+    }
 
-        return JSONObject().apply {
-            put("format", FORMAT)
-            put("version", VERSION)
-            put("exportedAt", now)
-            put("transactions", arr)
-        }.toString(2)
+    private fun writeSnapshot(transactions: List<Transaction>, now: Long, out: java.io.Writer) {
+        android.util.JsonWriter(out).use { writer ->
+            writer.beginObject().name("format").value(FORMAT).name("version").value(VERSION.toLong())
+                .name("exportedAt").value(now).name("transactions").beginArray()
+            for (t in transactions) {
+                writer.beginObject().name("id").value(t.id).name("amount").value(t.amount)
+                    .name("type").value(t.type.name).name("category").value(t.category)
+                    .name("note").value(t.note).name("date").value(t.date)
+                    .name("createdAt").value(t.createdAt).endObject()
+            }
+            writer.endArray().endObject()
+        }
     }
 
     /**
@@ -62,35 +58,98 @@ object BillBackupJson {
      *
      * 旧版备份文件里可能带一个 `prefs` 字段，这里直接忽略（不读、不校验），保证旧文件仍能恢复。
      */
-    fun parse(text: String): Payload {
-        val root = JSONObject(text)
-        val format = root.optString("format")
-        require(format == FORMAT || format == LEGACY_FORMAT) { "不是拾账的备份文件" }
-        val version = root.optInt("version", 0)
-        require(version in 1..VERSION) { "备份版本不受支持（v$version）" }
-
-        val arr = root.optJSONArray("transactions") ?: JSONArray()
-        val list = ArrayList<Transaction>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            val type = runCatching { TransactionType.valueOf(o.getString("type")) }
-                .getOrDefault(TransactionType.EXPENSE)
-            list += Transaction(
-                id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                amount = o.optDouble("amount", 0.0),
-                type = type,
-                category = normalizeCategory(o.optString("category"), type),
-                note = o.optString("note").takeIf { it.isNotBlank() && it != "null" },
-                date = o.optLong("date", System.currentTimeMillis()),
-                createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-            )
+    fun parse(text: String, allowEmpty: Boolean = false): Payload {
+        val list = ArrayList<Transaction>()
+        val ids = HashSet<String>()
+        val fields = HashSet<String>()
+        var exportedAt = 0L
+        JsonReader(text.reader()).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val key = reader.nextName()
+                require(fields.add(key)) { "备份字段重复" }
+                when (key) {
+                    "format" -> require(reader.string() in setOf(FORMAT, LEGACY_FORMAT)) { "不是拾账的备份文件" }
+                    "version" -> require(reader.integer() in 1L..VERSION.toLong()) { "备份版本不受支持" }
+                    "exportedAt" -> exportedAt = reader.integer()
+                    "transactions" -> {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            val row = reader.transaction()
+                            require(ids.add(row.id)) { "备份包含重复账单 ID" }
+                            list.add(row)
+                        }
+                        reader.endArray()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            require(reader.peek() == JsonToken.END_DOCUMENT && fields.containsAll(listOf("format", "version", "transactions"))) {
+                "备份结构不完整"
+            }
         }
+        // 仅本机回滚允许恢复到原本为空的账本。
+        require(allowEmpty || list.isNotEmpty()) { "云端备份为空，已取消恢复" }
+        return Payload(exportedAt, list)
+    }
 
-        return Payload(root.optLong("exportedAt", 0L), list)
+    private fun JsonReader.string(): String {
+        require(peek() == JsonToken.STRING)
+        return nextString()
+    }
+
+    private fun JsonReader.integer(): Long {
+        require(peek() == JsonToken.NUMBER)
+        return nextString().toLong()
+    }
+
+    private fun JsonReader.transaction(): Transaction {
+        var id: String? = null
+        var amount: Double? = null
+        var type: TransactionType? = null
+        var category: String? = null
+        var note: String? = null
+        var date: Long? = null
+        var createdAt: Long? = null
+        val fields = HashSet<String>()
+        beginObject()
+        while (hasNext()) {
+            val key = nextName()
+            require(fields.add(key))
+            when (key) {
+                "id" -> id = string().also { require(it.isNotBlank()) }
+                "amount" -> {
+                    require(peek() == JsonToken.NUMBER)
+                    amount = nextDouble().also { require(it.isFinite() && it > 0) }
+                }
+                "type" -> type = TransactionType.valueOf(string())
+                "category" -> category = string().also { require(it.isNotBlank()) }
+                "note" -> if (peek() == JsonToken.NULL) nextNull() else note = string()
+                "date" -> date = integer()
+                "createdAt" -> createdAt = integer()
+                else -> skipValue()
+            }
+        }
+        endObject()
+        val kind = requireNotNull(type)
+        return Transaction(requireNotNull(id), requireNotNull(amount), kind,
+            normalizeCategory(requireNotNull(category), kind), note, requireNotNull(date), requireNotNull(createdAt))
     }
 
     /** CSV 导出的文件名主体，保留与 WebDAV 备份相同的日期前缀。 */
     fun fileStem(at: Long): String = "shizhang-" + formatFileTime(at, "yyyyMMdd-HHmm")
+
+    // Omit export time and normalize Room row order before comparing snapshots.
+    fun digest(transactions: List<Transaction>): String {
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+        val sink = object : java.io.OutputStream() {
+            override fun write(b: Int) = hash.update(b.toByte())
+            override fun write(b: ByteArray, off: Int, len: Int) = hash.update(b, off, len)
+        }
+        writeSnapshot(transactions.sortedBy { it.id }, 0, sink.bufferedWriter())
+        return java.util.Base64.getEncoder().encodeToString(hash.digest())
+    }
 
     fun fileName(at: Long, encrypted: Boolean = false): String {
         val timestamp = formatFileTime(at, "yyyyMMdd-HHmm-ssSSS")

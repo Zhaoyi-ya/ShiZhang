@@ -19,8 +19,8 @@ android {
         applicationId = "com.zhaoyi.shizhang"
         minSdk = 33
         targetSdk = 37
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 5
+        versionName = "3.2"
     }
 
     signingConfigs {
@@ -84,7 +84,7 @@ kotlin {
 }
 
 dependencies {
-    val miuixVersion = "0.9.5-rc04"
+    val miuixVersion = "0.9.5-rc06"
     val composeVersion = "1.13.0"
 
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuixVersion")

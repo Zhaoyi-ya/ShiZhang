@@ -1,6 +1,9 @@
 package com.zhaoyi.shizhang.backup
 
 import android.content.Context
+import com.zhaoyi.shizhang.SecurePrefs
+import com.zhaoyi.shizhang.data.BackupProvider
+import com.zhaoyi.shizhang.data.QuarkDriveClient
 import android.content.SharedPreferences
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -35,8 +38,12 @@ class WebDavBackupWorker(
 
     override suspend fun doWork(): Result {
         val ctx = applicationContext
-        val prefs = Prefs.get(ctx, Prefs.Category.GENERAL)
+        val general = Prefs.get(ctx, Prefs.Category.GENERAL)
+        val quark = general.getBoolean("use_quark", false)
+        val prefs = if (quark) SecurePrefs.open(ctx, "quark") else general
+        if (!prefs.getBoolean(KEY_AUTO, false)) return Result.success()
         val settings = prefs.all
+        if (prefs.locked()) return Result.failure()
         val url = settings[KEY_URL] as? String ?: ""
         val user = settings[KEY_USER] as? String ?: ""
         val dir = settings[KEY_DIR] as? String ?: DEFAULT_DIR
@@ -51,14 +58,25 @@ class WebDavBackupWorker(
         return try {
             val dao = AppDatabase.getInstance(ctx).transactionDao()
             val txns = dao.getAllList()
+            val digest = BillBackupJson.digest(txns)
+            if (prefs.getBoolean("only_changed", false) && prefs.getString("backup_digest", null) == digest)
+                return Result.success()
             val json = BillBackupJson.export(txns)
             val enc = encryptPass.isNotBlank()
             val out = if (enc) BackupCrypto.encrypt(json, encryptPass) else json
             val name = BillBackupJson.fileName(System.currentTimeMillis(), enc)
-            val client = WebDavClient(url, user, password, trustAll, uploadMode)
+            val client: BackupProvider = if (quark) QuarkDriveClient(prefs, user) else WebDavClient(url, user, password, trustAll, uploadMode)
             client.ensureDir(dir).getOrThrow()
-            client.upload(dir, name, out).getOrThrow()
+            if (!prefs.getBoolean(KEY_AUTO, false) ||
+                general.getBoolean("use_quark", false) != quark ||
+                prefs.currentWebDavDestination() != destination ||
+                prefs.getString(KEY_ENCRYPT_PASS, "") != encryptPass ||
+                prefs.locked()
+            ) return Result.success()
+            client.upload(dir, name, out, digest).getOrThrow()
             recordWebDavBackupSuccess(prefs, url, destination, automatic = true)
+            if (prefs.currentWebDavDestination() == destination && prefs.getString(KEY_ENCRYPT_PASS, "") == encryptPass)
+                prefs.edit().putString("backup_digest", digest).apply()
             pruneOldWebDavBackups(client, dir)
             Result.success()
         } catch (error: CancellationException) {
@@ -102,12 +120,14 @@ class WebDavBackupWorker(
                 wm.cancelUniqueWork(WORK_NAME)
                 return
             }
+            val general = Prefs.get(context, Prefs.Category.GENERAL)
+            val prefs = if (general.getBoolean("use_quark", false)) SecurePrefs.open(context, "quark") else general
             val request = PeriodicWorkRequestBuilder<WebDavBackupWorker>(
                 periodDays.toLong(), TimeUnit.DAYS,
             )
                 .setConstraints(
                     Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .setRequiredNetworkType(if (prefs.getBoolean("unmetered", false)) NetworkType.UNMETERED else NetworkType.CONNECTED)
                         .build()
                 )
                 .build()
@@ -133,7 +153,15 @@ internal data class WebDavBackupHistory(
 }
 
 internal fun readWebDavBackupHistory(prefs: SharedPreferences): WebDavBackupHistory {
-    val values = prefs.all
+    return backupHistoryFrom(mapOf(
+        WebDavBackupWorker.KEY_LAST_SYNC to prefs.getLong(WebDavBackupWorker.KEY_LAST_SYNC, 0L),
+        WebDavBackupWorker.KEY_LAST_SYNC_URL to prefs.getString(WebDavBackupWorker.KEY_LAST_SYNC_URL, null),
+        WebDavBackupWorker.KEY_LAST_SYNC_DESTINATION to prefs.getString(WebDavBackupWorker.KEY_LAST_SYNC_DESTINATION, null),
+        WebDavBackupWorker.KEY_AUTO_BACKUP_FAILURE to prefs.getString(WebDavBackupWorker.KEY_AUTO_BACKUP_FAILURE, null),
+    ))
+}
+
+internal fun backupHistoryFrom(values: Map<String, *>): WebDavBackupHistory {
     val failure = (values[WebDavBackupWorker.KEY_AUTO_BACKUP_FAILURE] as? String)?.let { raw ->
         runCatching {
             val json = JSONObject(raw)
@@ -175,11 +203,11 @@ internal fun recordWebDavBackupSuccess(
         .putLong(WebDavBackupWorker.KEY_LAST_SYNC, System.currentTimeMillis())
         .putString(WebDavBackupWorker.KEY_LAST_SYNC_URL, url)
         .putString(WebDavBackupWorker.KEY_LAST_SYNC_DESTINATION, destination)
-    if (automatic) editor.remove(WebDavBackupWorker.KEY_AUTO_BACKUP_FAILURE)
+    if (automatic || readWebDavBackupHistory(prefs).automaticFailure?.destination == destination) editor.remove(WebDavBackupWorker.KEY_AUTO_BACKUP_FAILURE)
     editor.apply()
 }
 
-internal suspend fun pruneOldWebDavBackups(client: WebDavClient, dir: String) {
+internal suspend fun pruneOldWebDavBackups(client: BackupProvider, dir: String) {
     client.list(dir).getOrNull()
         ?.filter { BillBackupJson.isOwnBackup(it.name) }
         ?.sortedByDescending { BillBackupJson.fileOrderKey(it.name) }

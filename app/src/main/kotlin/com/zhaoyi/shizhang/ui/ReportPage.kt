@@ -1,5 +1,7 @@
 package com.zhaoyi.shizhang.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -76,18 +78,18 @@ fun ReportPage(
     enableBlur: Boolean = true,
     blurStyle: String = "progressive",
 ) {
-    val transactions by viewModel.transactions.collectAsState()
-    var period by remember { mutableStateOf(ReportPeriod.MONTH) }
-    var offset by remember { mutableIntStateOf(0) }
+    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    var period by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ReportPeriod.MONTH) }
+    var offset by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(TransactionType.EXPENSE) }
 
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
 
     val surfaceColor = MiuixTheme.colorScheme.surface
     val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
-        rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
+        rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
     // 分段栏要求非空 Backdrop：关闭模糊时用一个只含底色的采样源兜底
     val tabBackdrop = backdrop ?: rememberLayerBackdrop { drawRect(surfaceColor) }
@@ -658,9 +660,11 @@ private fun CategoryCard(
             if (empty) {
                 EmptyHint()
             } else {
-                val groups = transactions.groupBy { it.category }
-                    .map { (cat, list) -> CatSummary(cat, list.sumOf { it.amount }, list.size) }
-                    .sortedByDescending { it.amount }
+                val groups = remember(transactions) {
+                    transactions.groupBy { it.category }
+                        .map { (cat, list) -> CatSummary(cat, list.sumOf { it.amount }, list.size) }
+                        .sortedByDescending { it.amount }
+                }
                 val total = groups.sumOf { it.amount }
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -1266,10 +1270,18 @@ private fun multiPeriodBuckets(
     val axisLabels = MutableList(count) { "" }
     val pointLabels = MutableList(count) { "" }
 
+    val ranges = List(count) { periodRange(period, offset - (count - 1 - it)) }
+    val sums = DoubleArray(count)
+    // The DAO and the mode filter preserve newest-first order.
+    var bucket = count - 1
+    for (t in transactions) {
+        while (bucket >= 0 && t.date < ranges[bucket].first) bucket--
+        if (bucket < 0) break
+        if (t.date in ranges[bucket]) sums[bucket] += t.amount
+    }
     for (i in 0 until count) {
-        val currentOffset = offset - (count - 1 - i)
-        val range = periodRange(period, currentOffset)
-        values[i] = transactions.filter { it.date in range.start..range.endInclusive }.sumOf { it.amount }
+        val range = ranges[i]
+        values[i] = sums[i]
 
         val cal = Calendar.getInstance().apply { timeInMillis = range.start }
         axisLabels[i] = when (period) {

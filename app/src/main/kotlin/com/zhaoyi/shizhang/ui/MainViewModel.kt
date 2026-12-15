@@ -27,11 +27,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- 记账 ----
     val transactions: StateFlow<List<Transaction>> = tDao.getAll()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), emptyList())
 
+
+    private val pendingWrites = java.util.concurrent.atomic.AtomicInteger()
+    internal val hasPendingWrites get() = pendingWrites.get() != 0
+
+    private fun launchWrite(block: suspend () -> Unit) {
+        pendingWrites.incrementAndGet()
+        viewModelScope.launch(Dispatchers.IO) { block() }
+            .invokeOnCompletion { pendingWrites.decrementAndGet() }
+    }
 
     fun addTransaction(t: Transaction) {
-        viewModelScope.launch(Dispatchers.IO) { tDao.insert(t) }
+        launchWrite { tDao.insert(t) }
     }
 
     /**
@@ -53,7 +62,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateTransaction(t: Transaction) {
-        viewModelScope.launch(Dispatchers.IO) { tDao.update(t) }
+        launchWrite { tDao.update(t) }
     }
 
 
@@ -65,7 +74,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteTransactions(ids: List<String>) {
         if (ids.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) { tDao.deleteByIds(ids) }
+        launchWrite { tDao.deleteByIds(ids) }
     }
 
     // ---- 账单导入（支付宝 / 微信） ----
@@ -75,7 +84,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val importResult: StateFlow<BillImportResult?> = _importResult
 
     fun importBill(context: Context, uri: Uri, platform: BillPlatform) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchWrite {
             _importResult.value = try {
                 val bill = BillImporters.parse(context, uri, platform)
                 database.withTransaction {
@@ -101,7 +110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 导出全部账单为通用 CSV 到用户选择的 URI（SAF）。 */
     fun exportCsv(context: Context, uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchWrite {
             _exportMessage.value = try {
                 val transactions = tDao.getAllList()
                 BillBackup.writeCsv(transactions) { context.contentResolver.openOutputStream(uri) }

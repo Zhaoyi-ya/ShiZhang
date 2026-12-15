@@ -46,6 +46,7 @@ import com.zhaoyi.shizhang.Prefs
 import com.zhaoyi.shizhang.bill.BillPlatform
 import com.zhaoyi.shizhang.data.BillBackupJson
 import com.zhaoyi.shizhang.island.MiclawAccountLoginClient
+import com.zhaoyi.shizhang.island.XiaomiVerification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -128,10 +129,10 @@ fun SettingsPage(
     }
 
     // 快捷键 / API 配置状态
-    val recPrefs = ctx.getSharedPreferences("recognition", android.content.Context.MODE_PRIVATE)
+    val recPrefs = com.zhaoyi.shizhang.SecurePrefs.open(ctx, "recognition")
     var showApiConfig by remember { mutableStateOf(false) }
-    var apiKey by remember { mutableStateOf(recPrefs.getString("api_key", "") ?: "") }
-    var apiUrl by remember { mutableStateOf(recPrefs.getString("api_url", "") ?: "") }
+    var apiKey by remember { mutableStateOf("") }
+    var apiUrl by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf(recPrefs.getString("model", "") ?: "") }
 
     // MiMo 登录状态
@@ -140,17 +141,27 @@ fun SettingsPage(
     var mimoPassword by remember { mutableStateOf("") }
     var mimoCaptcha by remember { mutableStateOf("") }
     var mimoCaptchaBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var mimoTwoFactorFlag by remember { mutableStateOf(0) }
+    var mimoMethod by remember { mutableStateOf<XiaomiVerification?>(null) }
     var mimoTwoFactorCode by remember { mutableStateOf("") }
     var mimoLoading by remember { mutableStateOf(false) }
     var mimoLoggedIn by remember { mutableStateOf(false) }
+    var hasMimoSession by remember { mutableStateOf(false) }
+    var hasOpenAi by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshKey, showMimoLogin, showApiConfig) {
+        val configured = withContext(Dispatchers.IO) {
+            (com.zhaoyi.shizhang.island.MiclawSessionStore.load(ctx) != null) to
+                !recPrefs.getString("api_key", "").isNullOrBlank()
+        }
+        hasMimoSession = configured.first
+        hasOpenAi = configured.second
+    }
     val mimoClient = remember { com.zhaoyi.shizhang.island.MiclawAccountLoginClient() }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
     // 页面级 backdrop：顶栏作为兄弟节点消费它，内容区用 layerBackdrop 捕获。
     val surfaceColor = MiuixTheme.colorScheme.surface
     val backdrop = if (isRuntimeShaderSupported()) {
-        rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
+        rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
     val blurActive = backdrop != null
     val hazeState = rememberHazeState()
@@ -202,8 +213,6 @@ fun SettingsPage(
                     val backendIdx = backendKeys.indexOf(
                         recPrefs.getString("recognition_backend", "mimo")
                     ).coerceAtLeast(0)
-                    val hasMimoSession = com.zhaoyi.shizhang.island.MiclawSessionStore.load(ctx) != null
-                    val hasOpenAi = (recPrefs.getString("api_key", "") ?: "").isNotBlank()
                     val backendSummary = when (recPrefs.getString("recognition_backend", "mimo")) {
                         "openai" -> if (hasOpenAi) "OpenAI 兼容 · 已配置" else "OpenAI 兼容"
                         else -> if (hasMimoSession) "小米 MiMo · 已登录" else "小米 MiMo"
@@ -224,7 +233,7 @@ fun SettingsPage(
                                 mimoLoggedIn = existing != null
                                 mimoAccount = existing?.userId ?: ""
                                 mimoPassword = ""; mimoCaptcha = ""
-                                mimoCaptchaBytes = null; mimoTwoFactorFlag = 0; mimoTwoFactorCode = ""
+                                mimoCaptchaBytes = null; mimoMethod = null; mimoTwoFactorCode = ""
                                 showMimoLogin = true
                             } else {
                                 // 打开时重新载入已有配置，确保自动填入
@@ -273,8 +282,8 @@ fun SettingsPage(
                         },
                     )
                     ArrowPreference(
-                        title = "WebDAV 备份",
-                        summary = "把账单备份到自己的 NAS / 网盘",
+                        title = "云端备份",
+                        summary = "WebDAV 或夸克网盘",
                         onClick = onWebDavBackupClick,
                     )
                 }
@@ -375,6 +384,7 @@ fun SettingsPage(
                         value = apiKey,
                         onValueChange = { apiKey = it },
                         label = "API Key",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = TextFieldDefaults.textFieldColors(
@@ -393,12 +403,11 @@ fun SettingsPage(
                         TextButton(
                             text = "保存",
                             onClick = {
-                                recPrefs.edit().apply {
+                                if (recPrefs.edit().apply {
                                     putString("api_url", apiUrl)
                                     putString("api_key", apiKey)
                                     putString("model", modelName)
-                                }.apply()
-                                showApiConfig = false
+                                }.commit()) showApiConfig = false
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -416,6 +425,7 @@ fun SettingsPage(
             summary = "使用小米账号密码登录，换取 MiMo 模型的 serviceToken",
             onDismissRequest = { showMimoLogin = false; mimoClient.reset() },
             content = {
+                val method = mimoMethod
                 Column {
                     if (mimoLoggedIn) {
                         Text("已登录小米 MiMo（账号：${mimoAccount.ifBlank { "已保存会话" }}），可重新登录以更新")
@@ -423,7 +433,7 @@ fun SettingsPage(
                     }
                     TextField(
                         value = mimoAccount,
-                        onValueChange = { mimoAccount = it },
+                        onValueChange = { mimoAccount = it; mimoMethod = null; mimoTwoFactorCode = "" },
                         label = "小米账号（手机号/邮箱/ID）",
                         singleLine = true,
                         enabled = !mimoLoading,
@@ -435,8 +445,9 @@ fun SettingsPage(
                     Spacer(Modifier.height(12.dp))
                     TextField(
                         value = mimoPassword,
-                        onValueChange = { mimoPassword = it },
+                        onValueChange = { mimoPassword = it; mimoMethod = null; mimoTwoFactorCode = "" },
                         label = "密码",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         singleLine = true,
                         enabled = !mimoLoading,
                         modifier = Modifier.fillMaxWidth(),
@@ -463,12 +474,12 @@ fun SettingsPage(
                             ),
                         )
                     }
-                    if (mimoTwoFactorFlag != 0) {
+                    if (method != null) {
                         Spacer(Modifier.height(12.dp))
                         TextField(
                             value = mimoTwoFactorCode,
                             onValueChange = { mimoTwoFactorCode = it },
-                            label = if (mimoTwoFactorFlag == 4) "短信验证码" else "邮箱验证码",
+                            label = if (method == XiaomiVerification.SMS) "短信验证码" else "邮箱验证码",
                             singleLine = true,
                             enabled = !mimoLoading,
                             modifier = Modifier.fillMaxWidth(),
@@ -477,7 +488,7 @@ fun SettingsPage(
                             ),
                         )
                     }
-                    if (mimoTwoFactorFlag != 0) {
+                    if (method != null) {
                         Spacer(Modifier.height(12.dp))
                         TextButton(
                             text = "发送验证码",
@@ -485,7 +496,7 @@ fun SettingsPage(
                                 scope.launch {
                                     // sendTicket 内部已把业务失败装进 Result，这里只需把结果翻译成提示，
                                     // 绝不让异常逃出协程（逃出去就是一次闪退）
-                                    val r = withContext(Dispatchers.IO) { mimoClient.sendTicket(mimoTwoFactorFlag) }
+                                    val r = withContext(Dispatchers.IO) { mimoClient.sendTicket(method) }
                                     val text = r.exceptionOrNull()?.message ?: "验证码已发送"
                                     Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
                                 }
@@ -518,7 +529,7 @@ fun SettingsPage(
                         )
                         Spacer(Modifier.width(20.dp))
                         TextButton(
-                            text = if (mimoLoading) "登录中…" else if (mimoTwoFactorFlag != 0) "验证" else "登录",
+                            text = if (mimoLoading) "登录中…" else if (method != null) "验证" else "登录",
                             onClick = {
                                 mimoLoading = true
                                 scope.launch {
@@ -527,7 +538,7 @@ fun SettingsPage(
                                     val outcome = runCatching {
                                         withContext(Dispatchers.IO) {
                                             when {
-                                                mimoTwoFactorFlag != 0 -> mimoClient.verifyTicket(mimoTwoFactorFlag, mimoTwoFactorCode)
+                                                method != null -> mimoClient.verifyTicket(method, mimoTwoFactorCode)
                                                 else -> mimoClient.login(mimoAccount, mimoPassword, mimoCaptcha)
                                             }
                                         }
@@ -542,7 +553,7 @@ fun SettingsPage(
                                         try {
                                             when (outcome) {
                                                 is MiclawAccountLoginClient.Outcome.Authenticated -> {
-                                                    com.zhaoyi.shizhang.island.MiclawSessionStore.save(ctx, outcome.session)
+                                                    if (runCatching { com.zhaoyi.shizhang.island.MiclawSessionStore.save(ctx, outcome.session) }.isFailure) return@withContext
                                                     mimoLoggedIn = true
                                                     Toast.makeText(ctx, "MiMo 登录成功", Toast.LENGTH_SHORT).show()
                                                     showMimoLogin = false
@@ -557,10 +568,11 @@ fun SettingsPage(
                                                 }
                                                 is MiclawAccountLoginClient.Outcome.CaptchaRequired -> {
                                                     mimoCaptchaBytes = outcome.imageBytes
-                                                    mimoTwoFactorFlag = 0
+                                                    mimoMethod = null
                                                 }
                                                 is MiclawAccountLoginClient.Outcome.TwoFactorRequired -> {
-                                                    mimoTwoFactorFlag = outcome.options.first()
+                                                    mimoMethod = outcome.method
+                                                    mimoTwoFactorCode = ""
                                                     mimoCaptchaBytes = null
                                                 }
                                                 is MiclawAccountLoginClient.Outcome.Failed -> {
@@ -616,4 +628,3 @@ private fun CaptchaImage(bytes: ByteArray) {
             .clip(RoundedCornerShape(8.dp)),
     )
 }
-

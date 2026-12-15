@@ -11,6 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class ShizhangApp : Application() {
+    internal val photoTask by lazy { com.zhaoyi.shizhang.ui.PhotoRecognition(this) }
     val database by lazy { AppDatabase.getInstance(this) }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -30,6 +31,12 @@ class ShizhangApp : Application() {
         }
 
         appScope.launch(Dispatchers.IO) {
+            for (file in listOf("miclaw_session", "recognition", "general", "quark")) {
+                SecurePrefs.open(this@ShizhangApp, file).all
+            }
+        }
+
+        appScope.launch(Dispatchers.IO) {
             try {
                 MiclawSessionStore.load(this@ShizhangApp)?.let { session ->
                     if (session.serviceToken.isNotBlank()) {
@@ -39,6 +46,11 @@ class ShizhangApp : Application() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) SecurePrefs.dropCaches()
     }
 
     override fun onTerminate() {

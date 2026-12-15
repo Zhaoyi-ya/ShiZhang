@@ -1,5 +1,8 @@
 package com.zhaoyi.shizhang.ui
 
+import androidx.room.withTransaction
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.content.SharedPreferences
 import android.net.Uri
 import android.widget.Toast
@@ -18,6 +21,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import com.zhaoyi.shizhang.SecurePrefs
+import com.zhaoyi.shizhang.data.QuarkDriveClient
+import com.zhaoyi.shizhang.data.BackupProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -99,6 +106,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private val restoreLock = Mutex()
+private class InvalidBackup(cause: Exception) : Exception("备份为空、损坏或格式不受支持，未修改账本", cause)
+
 private const val KEY_URL = "webdav_url"
 private const val KEY_USER = "webdav_user"
 private const val KEY_DIR = "webdav_dir"
@@ -111,52 +121,78 @@ private const val KEY_AUTO = "webdav_auto_enabled"
 private const val KEY_PERIOD_DAYS = "webdav_period_days"
 private val webDavUploadLabels = listOf("标准 WebDAV", "OpenList Stream")
 
-/**
- * WebDAV 备份页。
- *
- * 版式：主页面只显示状态（是否已配置、上次同步时间）与动作，
- * 服务器地址/账号/密码收进弹窗，与 MiMo 登录那种一次性填写的形式保持一致。
- *
- * 服务器地址/账号/密码/加密密码均以明文存入 `general.xml`（按用户要求不做 Keystore 加密）。
- * 必须保存是因为自动备份在后台运行、没有用户交互，拿不到临时输入；所以不设「记住密码」开关。
- */
 @Composable
 fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val ctx = LocalContext.current
+    val general = remember { Prefs.get(ctx, Prefs.Category.GENERAL) }
+    var quark by remember { mutableStateOf(general.getBoolean("use_quark", false)) }
+    key(quark) {
+        val prefs = if (quark) SecurePrefs.open(ctx, "quark") else general
+        var settings by remember(prefs) { mutableStateOf<Map<String, *>?>(null) }
+        LaunchedEffect(prefs) {
+            settings = withContext(Dispatchers.IO) { prefs.all }
+        }
+        val snapshot = settings
+        if (snapshot == null) {
+            Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                top.yukonga.miuix.kmp.basic.CircularProgressIndicator()
+            }
+        } else CloudBackupPage(onBack, enableBlur, prefs, snapshot, quark) { next ->
+            if (quark != next) {
+                WebDavBackupWorker.schedule(ctx, false, 1)
+                prefs.edit().putBoolean(KEY_AUTO, false).apply()
+                val target = if (next) SecurePrefs.open(ctx, "quark") else general
+                target.edit().putBoolean(KEY_AUTO, false).apply()
+                general.edit().putBoolean("use_quark", next).apply()
+                quark = next
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: SecurePrefs, initial: Map<String, *>, quark: Boolean, switch: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val prefs = remember { Prefs.get(ctx, Prefs.Category.GENERAL) }
+    var changedOnly by remember { mutableStateOf(prefs.getBoolean("only_changed", false)) }
+    var unmetered by remember { mutableStateOf(prefs.getBoolean("unmetered", false)) }
 
     val blurSupported = isRuntimeShaderSupported()
     val blurOn = enableBlur && blurSupported
     val surface = MiuixTheme.colorScheme.surface
-    val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    val backdrop = rememberLayerBackdrop(backgroundColor = surface)
     val hazeState = rememberHazeState()
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
 
-    var url by remember { mutableStateOf(prefs.getString(KEY_URL, "") ?: "") }
-    var user by remember { mutableStateOf(prefs.getString(KEY_USER, "") ?: "") }
-    var dir by remember { mutableStateOf(prefs.getString(KEY_DIR, WebDavBackupWorker.DEFAULT_DIR) ?: WebDavBackupWorker.DEFAULT_DIR) }
-    var uploadMode by remember { mutableStateOf(WebDavUploadMode.fromPreference(prefs.getString(KEY_UPLOAD_MODE, null))) }
+    var url by remember { mutableStateOf(initial[KEY_URL] as? String ?: "") }
+    var user by remember { mutableStateOf(initial[KEY_USER] as? String ?: "") }
+    var dir by remember { mutableStateOf(initial[KEY_DIR] as? String ?: WebDavBackupWorker.DEFAULT_DIR) }
+    var uploadMode by remember { mutableStateOf(WebDavUploadMode.fromPreference(initial[KEY_UPLOAD_MODE] as? String)) }
     var trustAll by remember { mutableStateOf(prefs.getBoolean(KEY_TRUST, false)) }
-    var password by remember { mutableStateOf(prefs.getString(KEY_PASS, "") ?: "") }
-    var encryptPass by remember { mutableStateOf(prefs.getString(KEY_ENCRYPT_PASS, "") ?: "") }
+    var password by remember { mutableStateOf(initial[KEY_PASS] as? String ?: "") }
+    var encryptPass by remember { mutableStateOf(initial[KEY_ENCRYPT_PASS] as? String ?: "") }
     var autoBackup by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO, false)) }
     var periodDays by remember { mutableStateOf(prefs.getInt(KEY_PERIOD_DAYS, 1)) }
 
     val destination = remember(url, user, dir) { webDavBackupDestination(url, user, dir) }
-    var backupHistory by remember(prefs) { mutableStateOf(readWebDavBackupHistory(prefs)) }
+    var backupHistory by remember(prefs) { mutableStateOf(com.zhaoyi.shizhang.backup.backupHistoryFrom(initial)) }
     DisposableEffect(prefs) {
+        var refresh: kotlinx.coroutines.Job? = null
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                KEY_LAST_SYNC, KEY_LAST_SYNC_URL, KEY_LAST_SYNC_DESTINATION, KEY_AUTO_BACKUP_FAILURE ->
-                    backupHistory = readWebDavBackupHistory(prefs)
+                KEY_LAST_SYNC, KEY_LAST_SYNC_URL, KEY_LAST_SYNC_DESTINATION, KEY_AUTO_BACKUP_FAILURE -> {
+                    refresh?.cancel()
+                    refresh = scope.launch {
+                        kotlinx.coroutines.delay(60)
+                        backupHistory = withContext(Dispatchers.IO) { readWebDavBackupHistory(prefs) }
+                    }
+                }
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        backupHistory = readWebDavBackupHistory(prefs)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        onDispose { refresh?.cancel(); prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     val configured = url.isNotBlank() && password.isNotBlank()
@@ -167,8 +203,8 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var files by remember { mutableStateOf<List<WebDavClient.RemoteFile>>(emptyList()) }
-    val webDavClient = remember(url, user, password, trustAll, uploadMode) {
-        WebDavClient(url, user, password, trustAll, uploadMode)
+    val webDavClient: BackupProvider = remember(url, user, password, trustAll, uploadMode) {
+        if (quark) QuarkDriveClient(prefs, user) else WebDavClient(url, user, password, trustAll, uploadMode)
     }
     var connectionRefresh by remember { mutableIntStateOf(0) }
     var conn by remember(webDavClient, dir) {
@@ -192,7 +228,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     var decryptError by remember { mutableStateOf<String?>(null) }
     var pendingEncName by remember { mutableStateOf<String?>(null) }
     // 恢复前的本地回滚副本（仅存在时显示回滚入口）
-    var hasRollback by remember { mutableStateOf(false) }
+    var rollbackTime by remember { mutableStateOf(0L) }
     var showRollback by remember { mutableStateOf(false) }
 
     val periodLabels = listOf("每天", "每 3 天", "每周", "每两周", "每月")
@@ -237,8 +273,8 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     }
 
     fun saveEncrypt() {
+        if (!prefs.edit().putString(KEY_ENCRYPT_PASS, editEncryptPass).remove("backup_digest").remove("quark_receipt").commit()) return
         encryptPass = editEncryptPass
-        prefs.edit().putString(KEY_ENCRYPT_PASS, encryptPass).apply()
         showEncrypt = false
         status = if (encryptPass.isNotBlank()) "已开启备份加密" else "已关闭备份加密（新备份为明文）"
     }
@@ -246,8 +282,8 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     fun openConfig() {
         editUrl = url
         editUser = user
-        editPass = password
-        editDir = dir
+        editPass = if (quark) "" else password
+        editDir = if (quark && !configured) "拾账备份" else dir
         editTrust = trustAll
         editUploadMode = uploadMode
         configError = null
@@ -256,6 +292,28 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     }
 
     fun saveConfig() {
+        if (quark) {
+            val cookie = editPass.trim().removePrefix("Cookie:").trim()
+            val folder = editDir.trim().ifBlank { "拾账备份" }
+            if (!QuarkDriveClient.valid(cookie) || '/' in folder || folder in setOf(".", "..")) {
+                configError = "请粘贴完整 Cookie，并填写单层目录名"
+                return
+            }
+            val id = java.util.UUID.randomUUID().toString()
+            if (!prefs.edit().putString(KEY_URL, QuarkDriveClient.URL).putString(KEY_USER, id)
+                    .putString(KEY_PASS, cookie).putString(KEY_DIR, folder).remove("backup_digest").remove("quark_receipt")
+                    .putBoolean(KEY_AUTO, false).commit()) return
+            autoBackup = false
+            WebDavBackupWorker.schedule(ctx, false, 1)
+            user = id
+            url = QuarkDriveClient.URL
+            password = cookie
+            editPass = ""
+            dir = folder
+            showConfig = false
+            status = null
+            return
+        }
         if (editUrl.isNotBlank()) {
             configError = WebDavClient.validateAddress(editUrl, editUploadMode)
             if (configError != null) return
@@ -274,8 +332,8 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
         uploadMode = editUploadMode
         password = editPass
         val updatedDestination = webDavBackupDestination(url, user, dir)
-        val currentHistory = readWebDavBackupHistory(prefs)
-        prefs.edit()
+        val currentHistory = backupHistory
+        if (!prefs.edit().remove("backup_digest").remove("quark_receipt")
             .putString(KEY_URL, url)
             .putString(KEY_USER, user)
             .putString(KEY_DIR, dir)
@@ -291,7 +349,10 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                     putString(KEY_LAST_SYNC_DESTINATION, destination)
                 }
             }
-            .apply()
+            .commit()) {
+            configError = "无法保存，请检查本机密钥"
+            return
+        }
         focusManager.clearFocus()
         showConfig = false
         status = null
@@ -309,11 +370,14 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
 
     // 进入页面（及每次 resume）检测回滚副本是否存在
     LaunchedEffect(resumed) {
-        if (resumed) hasRollback = rollbackFile().exists()
+        if (resumed) rollbackTime = withContext(Dispatchers.IO) {
+            restoreLock.withLock { rollbackFile().lastModified() }
+        }
     }
 
     fun doBackup() = scope.launch {
-        if (!configured) { fail(IllegalStateException("请先在「服务器」里填写地址与密码")); return@launch }
+        if (prefs.locked()) { fail(IllegalStateException("无法解密本机配置，请恢复密钥或重新配置")); return@launch }
+        if (!configured) { fail(IllegalStateException("请先配置备份服务")); return@launch }
         val backupUrl = url
         val backupDir = dir
         val backupPassword = encryptPass
@@ -321,25 +385,29 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
         runCatching {
             val dao = AppDatabase.getInstance(ctx).transactionDao()
             val txns = dao.getAllList()
-            val json = BillBackupJson.export(txns)
             val enc = backupPassword.isNotBlank()
-            // PBKDF2 派生较重，放 IO 线程
-            val out = withContext(Dispatchers.IO) {
+            val digest = withContext(Dispatchers.Default) { BillBackupJson.digest(txns) }
+            val out = withContext(Dispatchers.Default) {
+                val json = BillBackupJson.export(txns)
                 if (enc) BackupCrypto.encrypt(json, backupPassword) else json
             }
             val name = BillBackupJson.fileName(System.currentTimeMillis(), enc)
             webDavClient.ensureDir(backupDir).getOrThrow()
-            webDavClient.upload(backupDir, name, out).getOrThrow()
-            recordWebDavBackupSuccess(prefs, backupUrl, destination)
+            val actual = webDavClient.upload(backupDir, name, out, digest).getOrThrow()
+            withContext(Dispatchers.IO) {
+                if (prefs.getString(KEY_ENCRYPT_PASS, "") == backupPassword && !prefs.locked())
+                    prefs.edit().putString("backup_digest", digest).apply()
+                recordWebDavBackupSuccess(prefs, backupUrl, destination)
+            }
             pruneOldWebDavBackups(webDavClient, backupDir)
-            "已备份 $name（${txns.size} 条）"
+            if (actual == name) "已备份 $name（${txns.size} 条）" else "已确认上次备份，账单未变化，无需重复上传"
         }.onSuccess { status = it }
             .onFailure { fail(it) }
         busy = false
     }
 
     fun loadList() = scope.launch {
-        if (!configured) { fail(IllegalStateException("请先在「服务器」里填写地址与密码")); return@launch }
+        if (!configured) { fail(IllegalStateException("请先配置备份服务")); return@launch }
         busy = true; status = "正在读取云端…"
         webDavClient.list(dir)
             .onSuccess {
@@ -355,31 +423,56 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     /** 下载到本地临时文件：加密备份点对勾先落盘，弹密码框；取消则删除，成功则清理 */
     fun pendingFile(): java.io.File = java.io.File(ctx.cacheDir, "pending_restore.enc")
 
-    /** 真正把 JSON 写库（明文与解密后共用）：覆盖前留回滚副本 */
-    suspend fun applyRestore(json: String): String = withContext(Dispatchers.IO) {
-        val payload = BillBackupJson.parse(json)
-        val dao = AppDatabase.getInstance(ctx).transactionDao()
-        val current = dao.getAllList()
-        ctx.openFileOutput("restore_rollback.json", android.content.Context.MODE_PRIVATE).use {
-            it.write(BillBackupJson.export(current).toByteArray())
+    // 云端恢复和本地回滚串行执行。回滚只读快照，提交成功后才删除。
+    suspend fun applyRestore(remote: String? = null): String {
+        val (message, timestamp) = withContext(Dispatchers.IO) {
+            restoreLock.withLock {
+                val snapshot = rollbackFile()
+                val rollback = remote == null
+                val json = remote ?: snapshot.readText()
+                val payload = try {
+                    BillBackupJson.parse(json, allowEmpty = rollback)
+                } catch (e: Exception) {
+                    throw InvalidBackup(e)
+                }
+                val db = AppDatabase.getInstance(ctx)
+                val dao = db.transactionDao()
+                val staged = if (rollback) null else java.io.File(ctx.filesDir, "restore_rollback.tmp")
+                try {
+                    db.withTransaction {
+                        // 同一事务内读取原账本，避免在快照和覆盖之间漏掉并发写入。
+                        if (staged != null) {
+                            val original = BillBackupJson.export(dao.getAllList())
+                            java.io.FileOutputStream(staged).use {
+                                it.write(original.toByteArray())
+                                it.fd.sync()
+                            }
+                        }
+                        dao.clear()
+                        dao.insertAll(payload.transactions)
+                        // 同目录原子替换。写入或重命名失败时，Room 会撤销本次覆盖。
+                        if (staged != null) android.system.Os.rename(staged.path, snapshot.path)
+                    }
+                } finally {
+                    staged?.delete()
+                }
+                val result = when {
+                    !rollback -> "已恢复 ${payload.transactions.size} 条"
+                    snapshot.delete() -> "已回滚到恢复前，共 ${payload.transactions.size} 条"
+                    else -> "已回滚，未能删除本地快照"
+                }
+                result to snapshot.lastModified()
+            }
         }
-        dao.clear()
-        dao.insertAll(payload.transactions)
-        "已恢复 ${payload.transactions.size} 条"
+        rollbackTime = timestamp
+        return message
     }
 
-    /** 回滚：用恢复前的快照覆盖当前账本，成功后删除快照 */
     fun doRollback() = scope.launch {
         busy = true; status = "正在回滚…"
-        runCatching {
-            val f = rollbackFile()
-            val json = withContext(Dispatchers.IO) { f.readText() }
-            val msg = applyRestore(json)
-            withContext(Dispatchers.IO) { f.delete() }
-            hasRollback = false
-            showRollback = false
-            msg
-        }.onSuccess { status = it }.onFailure { fail(it) }
+        runCatching { applyRestore() }
+            .onSuccess { status = it; showRollback = false }
+            .onFailure { fail(it) }
         busy = false
     }
 
@@ -425,7 +518,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
             status = it; showDecrypt = false; showRestore = false
             selectedFile = null; pendingEncName = null
         }.onFailure {
-            decryptError = "密码错误或文件已损坏，请重试"
+            decryptError = if (it is InvalidBackup) it.message else "密码错误或文件已损坏，请重试"
         }
         busy = false
     }
@@ -444,7 +537,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
         topBar = {
             BlurTopBar(backdrop, blurOn, blurOn, hazeState) {
                 CollapseTopBar(
-                    title = "WebDAV 备份",
+                    title = "云端备份",
                     scrollBehavior = scrollBehavior,
                     barColor = if (blurOn) Color.Transparent else MiuixTheme.colorScheme.surface,
                     navigationIcon = {
@@ -493,9 +586,19 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                     // ---- 设置列表 ----
                     item {
                         Card(Modifier.padding(bottom = 12.dp)) {
+                            GlassDropdownPreference(
+                                title = "备份服务",
+                                summary = "切换后需重新开启自动备份",
+                                items = listOf("WebDAV", "夸克网盘"),
+                                selectedIndex = if (quark) 1 else 0,
+                                enabled = !busy,
+                                backdrop = backdrop,
+                                onSelectedIndexChange = { switch(it == 1) },
+                            )
                             SwitchPreference(
                                 title = "自动备份",
-                                summary = "仅在联网时执行；关闭后不再排期",
+                                summary = if (configured) "由系统在联网时调度" else "请先配置备份服务",
+                                enabled = !busy && (autoBackup || (configured && !prefs.locked())),
                                 checked = autoBackup,
                                 onCheckedChange = {
                                     autoBackup = it
@@ -504,9 +607,43 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                                 },
                             )
                             BasicComponent(
-                                title = "配置服务端",
-                                summary = if (configured) hostOf(url) else "未配置",
-                                onClick = { openConfig() },
+                                title = if (quark) "夸克网盘配置" else "配置服务端",
+                                summary = if (prefs.locked()) "本机密钥不可用，请恢复或重新配置" else if (!configured) "未配置" else if (quark) "/$dir" else hostOf(url),
+                                onClick = { if (!busy) openConfig() },
+                            )
+                            if (quark && prefs.contains(KEY_PASS)) BasicComponent(
+                                title = "清除夸克登录",
+                                summary = "停止自动备份，保留网盘文件",
+                                onClick = {
+                                    if (!busy) {
+                                        WebDavBackupWorker.schedule(ctx, false, 1)
+                                        prefs.edit().remove(KEY_PASS).remove(KEY_USER).remove(KEY_URL)
+                                            .remove("backup_digest").remove("quark_receipt").putBoolean(KEY_AUTO, false).apply()
+                                        password = ""
+                                        editPass = ""
+                                        user = ""
+                                        url = ""
+                                        autoBackup = false
+                                        status = null
+                                    }
+                                },
+                            )
+                            if (autoBackup) SwitchPreference(
+                                title = "仅在非计费网络备份",
+                                checked = unmetered,
+                                onCheckedChange = {
+                                    unmetered = it
+                                    prefs.edit().putBoolean("unmetered", it).apply()
+                                    WebDavBackupWorker.schedule(ctx, true, periodDays)
+                                },
+                            )
+                            if (autoBackup) SwitchPreference(
+                                title = "仅账单变化时自动备份",
+                                checked = changedOnly,
+                                onCheckedChange = {
+                                    changedOnly = it
+                                    prefs.edit().putBoolean("only_changed", it).apply()
+                                },
                             )
                             GlassDropdownPreference(
                                 title = "自动备份周期",
@@ -526,20 +663,19 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                                 summary = "读取远端备份列表后选择要恢复的文件",
                                 onClick = { if (!busy) loadList() },
                             )
-                            if (hasRollback) {
-                                val rbFile = rollbackFile()
+                            if (rollbackTime > 0L) {
                                 BasicComponent(
                                     title = "回滚到恢复前",
                                     summary = "快照时间 " + java.text.SimpleDateFormat(
                                         "yyyy-MM-dd HH:mm:ss", java.util.Locale.US
-                                    ).format(java.util.Date(rbFile.lastModified())) + " · 覆盖当前账本",
+                                    ).format(java.util.Date(rollbackTime)) + " · 覆盖当前账本",
                                     onClick = { if (!busy) showRollback = true },
                                 )
                             }
                             BasicComponent(
                                 title = "加密设置",
                                 summary = if (encryptPass.isNotBlank()) "已开启 · 仅新备份加密（.json.enc）" else "未开启 · 新备份为明文",
-                                onClick = { openEncrypt() },
+                                onClick = { if (!busy) openEncrypt() },
                             )
                         }
                     }
@@ -581,8 +717,8 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     GlassDialog(
         show = showConfig,
         backdrop = backdrop,
-        title = "WebDAV 服务器",
-        onDismissRequest = { showConfig = false },
+        title = if (quark) "夸克网盘" else "WebDAV 服务器",
+        onDismissRequest = { editPass = ""; showConfig = false },
     ) {
         Column {
             Column(
@@ -593,6 +729,28 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                 val hintStyle = MiuixTheme.textStyles.footnote2
                 val hintColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
 
+                if (quark) {
+                    Text("粘贴夸克网页版 Cookie，仅在本机加密保存。登录过期后请重新填写。", style = hintStyle, color = hintColor)
+                    TextField(
+                        value = editPass,
+                        onValueChange = { editPass = it; configError = null },
+                        label = if (configured) "新 Cookie" else "Cookie",
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors,
+                    )
+                    TextField(
+                        value = editDir,
+                        onValueChange = { editDir = it; configError = null },
+                        label = "根目录下的文件夹",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors,
+                    )
+                    Text("使用夸克网页接口。保存后会测试连接，自动备份需手动开启。", style = hintStyle, color = hintColor)
+                } else {
                 TextField(
                     value = editUrl,
                     onValueChange = { editUrl = it; configError = null },
@@ -620,7 +778,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                     modifier = Modifier.fillMaxWidth(),
                     colors = fieldColors,
                 )
-                Text("密码以明文保存在本机。", style = hintStyle, color = hintColor)
+                Text("连接信息使用 Android Keystore 在本机加密保存。", style = hintStyle, color = hintColor)
                 ExpandablePreferenceCard(
                     title = "备份选项",
                     summary = webDavUploadLabels[editUploadMode.ordinal],
@@ -670,6 +828,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
                         }
                     }
                 }
+                }
                 configError?.let { message ->
                     Text(message, style = hintStyle, color = MiuixTheme.colorScheme.error)
                 }
@@ -678,7 +837,7 @@ fun WebDavBackupPage(onBack: () -> Unit, enableBlur: Boolean = true) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(
                     text = "取消",
-                    onClick = { showConfig = false },
+                    onClick = { editPass = ""; showConfig = false },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColors(color = fieldBackground()),
                 )
@@ -913,7 +1072,7 @@ private fun WebDavStatusCard(
     val hasBackup = lastBackupAt > 0L && serverUrl.isNotBlank()
     val summary = when {
         hasBackup -> "备份已保存到 " + webDavDisplayAddress(serverUrl)
-        connection == ConnState.UNCONFIGURED -> "配置服务器后即可开始备份"
+        connection == ConnState.UNCONFIGURED -> "配置云端服务后即可开始备份"
         else -> "首次备份后将在这里显示时间"
     }
     Card(
@@ -1019,4 +1178,3 @@ private fun kb(size: Long): String = when {
     size < 1024 * 1024 -> "%.1f KB".format(size / 1024.0)
     else -> "%.1f MB".format(size / 1024.0 / 1024.0)
 }
-

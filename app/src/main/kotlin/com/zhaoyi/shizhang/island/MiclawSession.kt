@@ -27,7 +27,7 @@ object MiclawSessionStore {
     private const val KEY = "session"
 
     fun load(context: Context): MiclawSession? {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
+        val raw = com.zhaoyi.shizhang.SecurePrefs.open(context, PREFS).getString(KEY, null) ?: return null
         return runCatching {
             val o = JSONObject(raw)
             MiclawSession(
@@ -41,8 +41,8 @@ object MiclawSessionStore {
     }
 
     fun save(context: Context, session: MiclawSession) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY, session.toJson()).apply()
+        com.zhaoyi.shizhang.SecurePrefs.open(context, PREFS)
+            .edit().putString(KEY, session.toJson()).commit().also { check(it) { "无法加密保存小米登录信息" } }
     }
 
 }

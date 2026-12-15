@@ -1,5 +1,7 @@
 package com.zhaoyi.shizhang.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
@@ -132,6 +134,13 @@ fun MainScreen(
                     switchTo(0)
                     pendingEditTxnId = request.txnId
                 }
+                AppLaunchRequests.OpenPhotoReview -> {
+                    searchOpen = false
+                    showAddTransaction = false
+                    backStack.removeAll { it != ScreenMain }
+                    (context.applicationContext as com.zhaoyi.shizhang.ShizhangApp).photoTask.show()
+                    switchTo(0)
+                }
                 is AppLaunchRequests.OpenSharedImage -> {
                     searchOpen = false
                     ledgerMultiSelect = false
@@ -147,15 +156,7 @@ fun MainScreen(
     // 避免把 pagerState.currentPage 直接塞进 pager content（滚动中每帧都读，造成整页重组）。
     val settledPage by remember { derivedStateOf { pagerState.settledPage } }
     val surfaceColor = MiuixTheme.colorScheme.surface
-    val homeBackdrop = rememberLayerBackdrop { drawRect(surfaceColor); drawContent() }
-    val pickBillPhoto = rememberBillPhotoPicker(
-        backdrop = homeBackdrop,
-        canReview = settledPage == 0 && selectedTab == 0 && !searchOpen && !showAddTransaction &&
-            backStack.lastOrNull() == ScreenMain,
-        insert = viewModel::insertNow,
-        sharedImage = sharedBillPhoto,
-        onSharedImageHandled = { if (sharedBillPhoto == it) sharedBillPhoto = null },
-    )
+    val homeBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
     fun pushPage(from: ScreenRoute, destination: ScreenRoute) {
         if (backStack.lastOrNull() == from) backStack.add(destination)
     }
@@ -240,6 +241,15 @@ fun MainScreen(
                         }
                     },
                 ) { innerPadding ->
+                    // GlassDialog needs the Scaffold overlay host, including for errors and review.
+                    val photoPicker = rememberBillPhotoPicker(
+                        backdrop = homeBackdrop,
+                        canReview = settledPage == 0 && selectedTab == 0 && !searchOpen && !showAddTransaction &&
+                            backStack.lastOrNull() == ScreenMain,
+                        insert = viewModel::insertNow,
+                        sharedImage = sharedBillPhoto,
+                        onSharedImageHandled = { if (sharedBillPhoto == it) sharedBillPhoto = null },
+                    )
                     Box(Modifier.fillMaxSize().layerBackdrop(homeBackdrop)) {
                     // 多选状态下，安卓返回键先退出多选，而不是直接退出 App
                     BackHandler(enabled = ledgerMultiSelect) {
@@ -249,11 +259,8 @@ fun MainScreen(
                         state = pagerState,
                         // 搜索是叠加层：不禁用滑动的话可以在搜索态下切页，搜索页会盖到别的页上
                         userScrollEnabled = !searchOpen,
-                        // 相邻页常驻：springAnimateToPage 会逐页滚过中间页，默认 beyondViewportPageCount=0
-                        // 时这些页每帧组合又立刻销毁（各自要建 layerBackdrop/hazeState、跑全量聚合），
-                        // 表现为切换标签明显卡顿。留 1 页缓冲可覆盖绝大多数相邻切换，
-                        // 又不像留满 3 页那样把 4 份玻璃采样同时挂在内存里。
-                        beyondViewportPageCount = 1,
+                        // Do not retain off-screen charts and backdrop layers at rest.
+                        beyondViewportPageCount = 0,
                     ) { page ->
                         when (page) {
                             0 -> LedgerPage(
@@ -273,7 +280,14 @@ fun MainScreen(
                                 onConsumePendingEdit = { pendingEditTxnId = null },
                                 searchExpanded = searchOpen,
                                 onSearchClick = { searchOpen = true },
-                                onBillPhotoClick = pickBillPhoto,
+                                onBillPhotoClick = photoPicker.open,
+                                recognizingPhoto = photoPicker.busy,
+                                canRelease = {
+                                    settledPage == 0 && selectedTab == 0 && !pagerState.isScrollInProgress &&
+                                        backStack.lastOrNull() == ScreenMain && !searchOpen && !showAddTransaction &&
+                                        !ledgerMultiSelect && pendingEditTxnId == null && sharedBillPhoto == null &&
+                                        !photoPicker.picking && !viewModel.hasPendingWrites
+                                },
                             )
                             1 -> ReportPage(
                                 viewModel = viewModel,
@@ -321,12 +335,15 @@ fun MainScreen(
                         backdrop = homeBackdrop,
                     ) { query ->
                         // 在 lambda 内收集：只有搜索层展开时才会订阅，账单变化不再重组整个 Pager
-                        val transactions by viewModel.transactions.collectAsState()
+                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
                         val q = query.trim()
-                        val results = if (q.isEmpty()) emptyList() else transactions.filter { t ->
-                            t.note?.contains(q, ignoreCase = true) == true ||
-                                t.category.contains(q, ignoreCase = true) ||
-                                "%.2f".format(t.amount).contains(q)
+                        val results = remember(q, transactions) {
+                            val numeric = q.all { it.isDigit() || it == '.' || it == ',' }
+                            if (q.isEmpty()) emptyList() else transactions.filter { t ->
+                                t.note?.contains(q, ignoreCase = true) == true ||
+                                    t.category.contains(q, ignoreCase = true) ||
+                                    (numeric && "%.2f".format(t.amount).contains(q))
+                            }
                         }
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -429,4 +446,3 @@ private fun ActionBar(
         indicatorPressedColor = Color.Transparent,
     )
 }
-

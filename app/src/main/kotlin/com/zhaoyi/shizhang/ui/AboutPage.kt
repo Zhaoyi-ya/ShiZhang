@@ -94,10 +94,7 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
         }
     }
 
-    val backdrop = rememberLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    val backdrop = rememberLayerBackdrop(backgroundColor = surface)
 
     // 对齐 Miuix 示例：深色用 Overlay_Thin_Light、浅色用 Pured_Regular_Light，
     // 远高于原先 0.70f 不透明表面，卡片因此呈现高透毛玻璃质感。

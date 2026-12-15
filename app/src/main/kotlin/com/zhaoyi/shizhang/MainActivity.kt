@@ -1,6 +1,11 @@
 package com.zhaoyi.shizhang
 
 import android.app.ActivityManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -89,7 +94,7 @@ class MainActivity : ComponentActivity() {
 
             // 打开 App 即确保前台保活服务在运行：进程在 App 关闭后仍保持存活，
             // MiMo 暖连接 / 超级岛等依赖常驻进程的功能持续可用（不弹额外界面）。
-            KeepAliveService.start(this)
+            androidx.compose.runtime.LaunchedEffect(Unit) { KeepAliveService.start(this@MainActivity) }
 
             MiuixTheme(controller = controller) {
                 MainScreen(
@@ -98,6 +103,32 @@ class MainActivity : ComponentActivity() {
                         prefs.edit().putString("theme_mode", newMode).apply()
                     },
                 )
+            }
+        }
+    }
+
+    internal var idleLedger: (() -> Boolean)? = null
+    internal var hasConversation = false
+    private var releaseJob: Job? = null
+
+    override fun onStart() {
+        releaseJob?.cancel()
+        releaseJob = null
+        super.onStart()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isFinishing || isChangingConfigurations) return
+        // 快速切换应用时保留热界面。长时间停留后台时只释放可恢复的空闲首页。
+        releaseJob = lifecycleScope.launch {
+            delay(20_000)
+            if (lifecycle.currentState != Lifecycle.State.CREATED || isFinishing ||
+                isChangingConfigurations || hasConversation || idleLedger?.invoke() != true
+            ) return@launch
+            val photo = (application as ShizhangApp).photoTask
+            if (!photo.recognizing && !photo.saving && photo.drafts.isEmpty() && photo.failure == null) {
+                releaseInstance()
             }
         }
     }
@@ -118,6 +149,7 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
+            com.zhaoyi.shizhang.island.IslandNotifier.OPEN_PHOTO -> AppLaunchRequests.send(AppLaunchRequests.OpenPhotoReview)
             Intent.ACTION_SEND -> sharedImageUri(intent)?.let { uri ->
                 AppLaunchRequests.send(AppLaunchRequests.OpenSharedImage(uri))
             }
