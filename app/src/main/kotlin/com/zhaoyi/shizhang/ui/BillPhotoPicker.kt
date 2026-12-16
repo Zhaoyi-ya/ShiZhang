@@ -21,7 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.room.withTransaction
+import com.zhaoyi.shizhang.data.Pending
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +49,7 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
     private var timer: Job? = null
     fun show() {
         minimized = false
+        deferred = false
         IslandNotifier.clearPhoto(context)
     }
     fun background() {
@@ -55,10 +57,10 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
         minimized = true
         if (!IslandNotifier.photoStatus(context)) message("已转入后台，通知不可用，点相册按钮查看进度")
     }
-    private fun finish() {
+    private fun finish(count: Int = 0) {
         timer?.cancel()
         task = null
-        if (minimized) IslandNotifier.photoStatus(context, drafts.size)
+        if (minimized) IslandNotifier.photoStatus(context, count)
     }
     private var task by mutableStateOf<Job?>(null)
     var stage by mutableStateOf("")
@@ -66,9 +68,45 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
     var elapsed by mutableIntStateOf(0)
     val recognizing get() = task != null
     var saving by mutableStateOf(false)
+    private val dao = context.database.transactionDao()
     var drafts by mutableStateOf(emptyList<Transaction>())
-    var index by mutableIntStateOf(0)
-    val draft get() = drafts.getOrNull(index)
+        private set
+    val draft get() = drafts.firstOrNull()
+    var deferred by mutableStateOf(false)
+    init {
+        scope.launch {
+            dao.pending().collect {
+                if (it.size > drafts.size) deferred = false
+                drafts = it
+            }
+        }
+    }
+
+    fun resolve(rows: List<Transaction>, reviewed: Transaction? = null, confirmed: Boolean = false,
+                duplicate: (Transaction) -> Unit = {}) {
+        if (saving || rows.isEmpty()) return
+        val last = drafts.size == 1
+        saving = true
+        scope.launch {
+            try {
+                val saved = context.database.withTransaction {
+                    if (reviewed != null && !confirmed && dao.matches(reviewed.type, reviewed.amount, reviewed.date))
+                        return@withTransaction false
+                    for (ids in rows.map { it.id }.chunked(500)) check(dao.discard(ids) == ids.size)
+                    if (reviewed != null) dao.insert(reviewed)
+                    true
+                }
+                if (!saved) duplicate(requireNotNull(reviewed))
+                else if (reviewed != null && last) message("已保存账单")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message("操作失败，请重新核对")
+            } finally {
+                saving = false
+            }
+        }
+    }
 
     fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
@@ -106,6 +144,7 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
         stage = "正在读取图片"
         task = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val current = coroutineContext[Job]
+            var count = 0
             try {
                 val mimo = RecognitionPipeline.isMimoBackend(context)
                 val image = withContext(Dispatchers.IO) { readBillPhoto(context.contentResolver, uri, mimo) }
@@ -117,8 +156,8 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
                 if (result.transactions.isEmpty()) {
                     failure = if (result.skippedOrderCount > 0) "账单信息不完整，请保留日期和金额后重新选图。" else "未识别到账单，请换一张清晰的账单图片。"
                 } else {
-                    index = 0
-                    drafts = result.transactions
+                    dao.enqueue(result.transactions.map(::Pending))
+                    count = result.transactions.size
                     if (result.skippedOrderCount > 0) message("已跳过 ${result.skippedOrderCount} 条信息不完整的记录")
                 }
             } catch (e: CancellationException) {
@@ -126,7 +165,7 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
             } catch (e: Exception) {
                 if (task === current) failure = e.message?.take(100) ?: "图片识别失败，请重试"
             } finally {
-                if (task === current) finish()
+                if (task === current) finish(count)
             }
         }
         task?.let { startTimer(it); it.start() }
@@ -137,18 +176,17 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
 internal fun rememberBillPhotoPicker(
     backdrop: Backdrop?,
     canReview: Boolean,
-    insert: suspend (Transaction) -> Unit,
     sharedImage: Uri?,
     onSharedImageHandled: (Uri) -> Unit,
 ): BillPhotoPicker {
     val app = LocalContext.current.applicationContext as ShizhangApp
     return with(app.photoTask) {
-        val saveScope = rememberCoroutineScope()
-        androidx.lifecycle.compose.LifecycleResumeEffect(canReview, recognizing, minimized) {
+
+        androidx.lifecycle.compose.LifecycleResumeEffect(canReview, recognizing, minimized, draft?.id) {
             if (canReview && !recognizing) {
                 if (minimized) show() else IslandNotifier.clearPhoto(app)
             }
-            onPauseOrDispose {}
+            onPauseOrDispose { deferred = false }
         }
         var picking by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
@@ -227,69 +265,64 @@ internal fun rememberBillPhotoPicker(
             }
         }
 
+        val current = draft
         var confirmDiscard by androidx.compose.runtime.remember(drafts) { mutableStateOf(false) }
+        var duplicate by androidx.compose.runtime.remember(current?.id) { mutableStateOf<Transaction?>(null) }
         AddTransactionDialog(
-            show = canReview && draft != null,
+            show = canReview && !deferred && !recognizing && failure == null && current != null,
             backdrop = backdrop,
-            draft = draft,
-            draftTitle = if (drafts.size > 1) "核对账单 ${index + 1}/${drafts.size}" else "核对账单",
-            onDismiss = {
-                if (!saving) {
-                    if (drafts.size > 1) confirmDiscard = true else drafts = emptyList()
-                }
-            },
+            draft = current,
+            draftTitle = if (drafts.size > 1) "核对账单 · 剩余 ${drafts.size} 笔" else "核对账单",
+            onDismiss = { if (!saving) confirmDiscard = true },
             onAdd = { reviewed ->
-                if (!saving && !confirmDiscard && drafts.getOrNull(index)?.id == reviewed.id) {
-                    saving = true
-                    saveScope.launch {
-                        try {
-                            insert(reviewed)
-                            if (index + 1 == drafts.size) {
-                                message("已保存 ${drafts.size} 笔账单")
-                                drafts = emptyList()
-                            } else {
-                                index++
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            message("保存失败，请重试")
-                        } finally {
-                            saving = false
-                        }
-                    }
+                if (!confirmDiscard && duplicate == null && current?.id == reviewed.id) {
+                    resolve(listOf(current), reviewed) { duplicate = it }
                 }
             },
         )
-
         GlassDialog(
-            show = canReview && confirmDiscard && draft != null,
+            show = canReview && duplicate != null && current != null,
             backdrop = backdrop,
-            title = "结束核对？",
-            summary = "将丢弃剩余 ${drafts.size - index} 笔未保存的账单。已保存的账单不受影响。",
-            onDismissRequest = { confirmDiscard = false },
+            title = "可能重复记账",
+            summary = "前后两分钟内已有一笔同类型、同金额的账单（¥${duplicate?.amount}）。仍要保存这笔吗？",
+            onDismissRequest = { duplicate = null },
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(
-                    onClick = {
-                        if (confirmDiscard && !saving) {
-                            confirmDiscard = false
-                            drafts = emptyList()
-                            index = 0
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("丢弃剩余") }
-                GlassDialogButton(
-                    onClick = { confirmDiscard = false },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Primary,
-                ) { Text("继续核对") }
+                GlassDialogButton(onClick = {
+                    current?.let { resolve(listOf(it)) }
+                    duplicate = null
+                }, modifier = Modifier.weight(1f)) { Text("跳过此笔") }
+                GlassDialogButton(onClick = {
+                    duplicate?.let { resolve(listOf(it), it, confirmed = true) }
+                    duplicate = null
+                }, modifier = Modifier.weight(1f), role = GlassDialogButtonRole.Primary) { Text("仍然保存") }
+            }
+        }
+        GlassDialog(
+            show = canReview && confirmDiscard && current != null,
+            backdrop = backdrop,
+            title = "结束核对？",
+            summary = "剩余 ${drafts.size} 笔。稍后可点相册按钮继续，已保存的账单不受影响。",
+            onDismissRequest = { confirmDiscard = false },
+        ) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassDialogButton(onClick = {
+                    confirmDiscard = false
+                    deferred = true
+                }, modifier = Modifier.fillMaxWidth(), role = GlassDialogButtonRole.Primary) { Text("稍后核对") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GlassDialogButton(onClick = {
+                        if (confirmDiscard && !saving) resolve(drafts)
+                        confirmDiscard = false
+                    }, modifier = Modifier.weight(1f)) { Text("丢弃剩余") }
+                    GlassDialogButton(onClick = { confirmDiscard = false },
+                        modifier = Modifier.weight(1f)) { Text("继续核对") }
+                }
             }
         }
 
         BillPhotoPicker(recognizing, picking) {
-            if (recognizing) show()
+            if (recognizing || drafts.isNotEmpty()) show()
             else if (drafts.isEmpty()) openPicker()
         }
     }

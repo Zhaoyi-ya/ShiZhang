@@ -20,19 +20,19 @@ object BillBackup {
 
     /**
      * 生成与 [BillImporters.parseGenericRows] 完全对齐的 CSV：
-     * 表头 `类型,金额,分类,日期,备注`，类型用「收入/支出」，日期 `yyyy-MM-dd HH:mm:ss`。
+     * 表头 `类型,金额,分类,日期,备注,排除统计`，类型用「收入/支出」，日期 `yyyy-MM-dd HH:mm:ss`。
      * 这样导出的文件可直接用「导入账单 → 通用CSV」导回。
      */
     fun buildCsv(transactions: List<Transaction>): String {
         val sb = StringBuilder()
-        sb.append("类型,金额,分类,日期,备注\n")
+        sb.append("类型,金额,分类,日期,备注,排除统计\n")
         for (t in transactions) {
             val type = if (t.type == TransactionType.INCOME) "收入" else "支出"
             val amount = "%.2f".format(Locale.US, t.amount)
             val category = t.category.replace(",", "，").replace("\n", " ")
             val date = Instant.ofEpochMilli(t.date).atZone(ZoneId.systemDefault()).format(DATE_FMT)
             val note = (t.note ?: "").replace(",", "，").replace("\n", " ")
-            sb.append("$type,$amount,$category,$date,$note\n")
+            sb.append("$type,$amount,$category,$date,$note,${if (t.excluded) "是" else "否"}\n")
         }
         return sb.toString()
     }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 /** 把启动动作交给 MainScreen。冷启动时先入队，界面收到后即从队列移除。 */
 object AppLaunchRequests {
     sealed interface Request
+    data object OpenBackup : Request
     data object OpenPhotoReview : Request
 
     /** 通知点击后打开对应的编辑账单面板。 */

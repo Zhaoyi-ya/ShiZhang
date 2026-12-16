@@ -1,12 +1,9 @@
 package com.zhaoyi.shizhang.island
 
-import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
@@ -71,7 +68,7 @@ object LiveUpdateNotifier {
             .setProgress(0, 0, true) // 不确定进度（indeterminate）
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
 
-        requestPromoted(builder)
+        builder.setRequestPromotedOngoing(true)
         nm.notify(PROGRESS_ID, builder.build())
 
         // 安全超时：识别卡死也最多占 120s，绝不永久占通知
@@ -133,25 +130,12 @@ object LiveUpdateNotifier {
                 )
             )
 
-        requestPromoted(builder)
+        builder.setRequestPromotedOngoing(true)
         nm.notify(LEDGER_ID, builder.build())
 
         // 记账结果短暂停留后自动收起
         ledgerCtx = context.applicationContext
         ledgerHandler.removeCallbacks(ledgerAutoDismiss)
         ledgerHandler.postDelayed(ledgerAutoDismiss, LEDGER_TIMEOUT_MS)
-    }
-
-    /**
-     * 请求系统把这条常驻通知「推广」为 Live Update。
-     * EXTRA_REQUEST_PROMOTED_ONGOING 仅 Android 16(API 36, BAKLAVA) 及以上识别，
-     * 低版本忽略该 extra，退化为普通常驻通知。
-     */
-    internal fun requestPromoted(builder: NotificationCompat.Builder) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            builder.addExtras(Bundle().apply {
-                putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true)
-            })
-        }
     }
 }

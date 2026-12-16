@@ -32,6 +32,7 @@ data class ParsedTransaction(
     val amount: Double,
     val category: String,
     val note: String?,
+    val excluded: Boolean = false,
 )
 
 data class ParsedBill(
@@ -352,7 +353,7 @@ object BillImporters {
             val date = dateParser.parse(row.getOrNull(3)?.trim() ?: "")
             if (date == null) { skipped++; continue }
             val note = row.getOrNull(4)?.trim()?.takeIf { it.isNotBlank() && it != "/" }
-            out.add(ParsedTransaction(date, type, amount, category, note))
+            out.add(ParsedTransaction(date, type, amount, category, note, row.getOrNull(5)?.trim() == "是"))
         }
         val emptyWithHeader = data.isEmpty() && first.size >= 4 &&
             normalizeKey(first[0]) == "type" && normalizeKey(first[1]) == "amount" && normalizeKey(first[3]) == "date"
@@ -478,6 +479,7 @@ object BillImporters {
                 amount = p.amount,
                 type = p.type,
                 category = p.category,
+                excluded = p.excluded,
                 note = p.note,
                 date = p.date,
             )

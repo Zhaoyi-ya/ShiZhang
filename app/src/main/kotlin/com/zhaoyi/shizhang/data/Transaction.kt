@@ -18,4 +18,6 @@ data class Transaction(
     val note: String? = null,
     val date: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
+    @androidx.room.ColumnInfo(defaultValue = "0") val excluded: Boolean = false,
+    val refundOf: String? = null,
 )

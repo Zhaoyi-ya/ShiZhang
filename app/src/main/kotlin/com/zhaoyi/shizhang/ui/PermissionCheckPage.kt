@@ -7,7 +7,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
@@ -48,15 +46,10 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import dev.chrisbanes.haze.rememberHazeState
-import dev.chrisbanes.haze.hazeSource
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 @Composable
 fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
@@ -67,12 +60,7 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
     val blurOn = enableBlur && blurSupported
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop(backgroundColor = surface)
-    val barColor = if (blurOn) Color.Transparent else surface
-    // 渐进模糊：内容层 hazeSource 采样，顶栏 hazeEffect 从上到下递减
-    val hazeState = rememberHazeState()
     val scrollBehavior = MiuixScrollBehavior()
-    // TopAppBar 没有大标题，scrollBehavior.contentOffset 恒为 0；
-    // 「是否滚动过」必须以列表状态为准
     val listState = rememberLazyListState()
 
     // 从系统设置返回后重新检测各项权限状态
@@ -102,52 +90,20 @@ fun PermissionCheckPage(onBack: () -> Unit, enableBlur: Boolean = true) {
 
     Scaffold(
         topBar = {
-            BlurTopBar(
-                backdrop = backdrop,
-                blurActive = blurOn,
-                useProgressive = blurOn,
-                hazeState = hazeState,
-            ) {
-                // 必须用带 largeTitle 的折叠顶栏：没有大标题就不会折叠，
-                // collapsedFraction 恒为 0，按钮背景永远不出现
-                CollapseTopBar(
-                    title = "权限检查",
-                    scrollBehavior = scrollBehavior,
-                    barColor = barColor,
-                    navigationIcon = {
-                        GlassTopIconButton(
-                            onClick = onBack,
-                            backdrop = backdrop,
-                            // 与 Miuix 一致：只要标题栏开始折叠就给按钮加背景，
-                            // 与内容能否撑满一页无关
-                            scrolled = scrollBehavior.state.collapsedFraction > 0.01f,
-                        ) { Icon(AppIcons.ChevronBackward, "返回") }
-                    },
-                )
-            }
+            CollapseTopBar(
+                title = "权限检查",
+                scrollBehavior = scrollBehavior,
+                listState = listState,
+                backdrop = backdrop.takeIf { blurOn },
+                back = onBack,
+            )
         },
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (blurOn) {
-                        Modifier
-                            .layerBackdrop(backdrop)
-                            .hazeSource(hazeState)
-                    } else {
-                        Modifier
-                    },
-                ),
-        ) {
+        PageContent(backdrop.takeIf { blurOn }, Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
-                // 顶部留白交给 contentPadding：内容从 y=0 开始绘制，
-                // 才能经过顶栏背后被渐进模糊采样到
+                modifier = Modifier.fillMaxSize().pageScroll(scrollBehavior),
+                overscrollEffect = null,
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,

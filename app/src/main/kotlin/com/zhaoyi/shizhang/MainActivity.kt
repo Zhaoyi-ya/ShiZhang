@@ -10,7 +10,6 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -35,6 +34,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         /** 点击「记一笔」通知后，进入软件并打开对应账单的编辑面板 */
+        const val OPEN_BACKUP = "com.zhaoyi.shizhang.OPEN_BACKUP"
         const val EXTRA_EDIT_TXN_ID = "com.zhaoyi.shizhang.extra.EDIT_TXN_ID"
         /** 设置项：是否在多任务最近列表隐藏本应用 */
         const val HIDE_FROM_RECENTS = "hide_from_recents"
@@ -56,10 +56,10 @@ class MainActivity : ComponentActivity() {
         val savedMode = prefs.getString("theme_mode", "system") ?: "system"
         val themeMode = mutableIntStateOf(0)
 
-        themeMode.value = when (savedMode) { "light" -> 1; "dark" -> 2; else -> 0 }
+        themeMode.intValue = when (savedMode) { "light" -> 1; "dark" -> 2; else -> 0 }
 
         setContent {
-            val mode = themeMode.value
+            val mode = themeMode.intValue
             val colorSchemeMode = when (mode) {
                 1 -> ColorSchemeMode.Light
                 2 -> ColorSchemeMode.Dark
@@ -86,9 +86,7 @@ class MainActivity : ComponentActivity() {
                     statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
                     navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
                 )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
-                }
+                window.isNavigationBarContrastEnforced = false
                 onDispose {}
             }
 
@@ -99,7 +97,7 @@ class MainActivity : ComponentActivity() {
             MiuixTheme(controller = controller) {
                 MainScreen(
                     onThemeChange = { newMode ->
-                        themeMode.value = when (newMode) { "light" -> 1; "dark" -> 2; else -> 0 }
+                        themeMode.intValue = when (newMode) { "light" -> 1; "dark" -> 2; else -> 0 }
                         prefs.edit().putString("theme_mode", newMode).apply()
                     },
                 )
@@ -149,6 +147,7 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
+            OPEN_BACKUP -> AppLaunchRequests.send(AppLaunchRequests.OpenBackup)
             com.zhaoyi.shizhang.island.IslandNotifier.OPEN_PHOTO -> AppLaunchRequests.send(AppLaunchRequests.OpenPhotoReview)
             Intent.ACTION_SEND -> sharedImageUri(intent)?.let { uri ->
                 AppLaunchRequests.send(AppLaunchRequests.OpenSharedImage(uri))

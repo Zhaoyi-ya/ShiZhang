@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.IBinder
 
 /**
@@ -25,14 +24,8 @@ class KeepAliveService : Service() {
         const val CHANNEL_ID = "keep_alive"
         const val NOTIFICATION_ID = 1001
 
-        /** 启动保活服务（按系统版本自动选择 startForegroundService）。 */
         fun start(context: Context) {
-            val intent = Intent(context, KeepAliveService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(Intent(context, KeepAliveService::class.java))
         }
     }
 
@@ -50,17 +43,15 @@ class KeepAliveService : Service() {
 
     private fun buildNotification(): Notification {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "后台保活",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "拾账后台保活服务"
-                setShowBadge(false)
-            }
-            nm.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "后台保活",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "拾账后台保活服务"
+            setShowBadge(false)
         }
+        nm.createNotificationChannel(channel)
 
         val launch = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -72,13 +63,7 @@ class KeepAliveService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        return builder
+        return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("拾账后台保活中")
             .setContentText("保持 MiMo 连接与超级岛可用")
             .setSmallIcon(R.mipmap.ic_launcher)

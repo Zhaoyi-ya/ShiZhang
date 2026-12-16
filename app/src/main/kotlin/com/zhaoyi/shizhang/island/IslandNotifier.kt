@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import androidx.core.app.NotificationCompat
 import com.zhaoyi.shizhang.MainActivity
 import com.zhaoyi.shizhang.R
 import org.json.JSONObject
@@ -52,10 +53,10 @@ object IslandNotifier {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val tap = PendingIntent.getActivity(context, PHOTO_ID, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val builder = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher).setContentTitle(title)
             .setContentText(if (running) "正在识别相册账单，点按查看进度" else "点按返回拾账查看结果")
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(tap).setOnlyAlertOnce(true).setShowWhen(false)
             .setOngoing(running).setAutoCancel(!running).setTimeoutAfter(if (running) 120_000L else 600_000L)
         if (running) builder.setProgress(0, 0, true).setCategory(Notification.CATEGORY_PROGRESS)
@@ -76,7 +77,7 @@ object IslandNotifier {
                     .addExtras(buildExtras(focus, context, tap, ACTION_PHOTO, label))
                     .addAction(R.mipmap.ic_launcher, label, tap)
             }
-            IslandController.MODE_LIVE -> if (running) LiveUpdateNotifier.requestPromoted(builder)
+            IslandController.MODE_LIVE -> if (running) builder.setRequestPromotedOngoing(true)
         }
         manager.notify(PHOTO_ID, builder.build())
         true

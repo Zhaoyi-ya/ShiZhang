@@ -6,12 +6,10 @@ import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
-import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import com.zhaoyi.shizhang.ui.ReportPage
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
@@ -21,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhaoyi.shizhang.Prefs
 import top.yukonga.miuix.kmp.basic.*
@@ -30,7 +27,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -51,6 +48,12 @@ import kotlinx.coroutines.launch
 // 由 NavDisplay 负责带层级（背景页退 1/4 + 变暗）的推入/退出动画。
 private sealed interface ScreenRoute : NavKey
 private data object ScreenMain : ScreenRoute
+private data object ScreenSettings : ScreenRoute
+private data object ScreenCategories : ScreenRoute
+private data object ScreenRecurring : ScreenRoute
+private data object ScreenRules : ScreenRoute
+private data object ScreenRefunds : ScreenRoute
+private data object ScreenYear : ScreenRoute
 private data object ScreenAbout : ScreenRoute
 private data object ScreenLicense : ScreenRoute
 private data object ScreenPermissionCheck : ScreenRoute
@@ -63,13 +66,11 @@ fun MainScreen(
     onThemeChange: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val pagerState = rememberPagerState(pageCount = { 5 })
     val scope = rememberCoroutineScope()
     var showAddTransaction by remember { mutableStateOf(false) }
     // 搜索是整页覆盖层，状态放在首页顶层：放在 pager 子页里会跟着页面复用/焦点跑偏
     var searchOpen by remember { mutableStateOf(false) }
-    // 搜索覆盖层的独立 haze 采样源：它不在 pager 内，不能用页面的 hazeState
-    val searchHazeState = rememberHazeState()
     // 点击「记一笔」通知后，需要打开的账单 id（交给 LedgerPage 的 LaunchedEffect 去弹编辑面板）
     var pendingEditTxnId by remember { mutableStateOf<String?>(null) }
     var sharedBillPhoto by remember { mutableStateOf<Uri?>(null) }
@@ -79,7 +80,6 @@ fun MainScreen(
         islandMode = v
         prefs.edit().putString("island_mode", v).apply()
     }
-    val homeBottomPadding = 100.dp
     // 底栏选中态 + 翻页：结构对齐 Miuix example 的 MainPagerState
     // （selectedPage / isNavigating / syncPage，见 example/.../AppContent.kt）。
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -122,8 +122,18 @@ fun MainScreen(
     }
 
     // ---- 多选状态（记账） ----
+    var pendingDeletion by remember { mutableStateOf(emptyList<String>()) }
+    var deletionCount by remember { mutableIntStateOf(0) }
+    var changeCategory by remember { mutableStateOf(false) }
     var ledgerMultiSelect by remember { mutableStateOf(false) }
-    var ledgerSelected = remember { mutableStateListOf<String>() }
+    val ledgerSelected = remember { mutableStateListOf<String>() }
+
+    fun exitLedgerSelection() {
+        pendingDeletion = emptyList()
+        changeCategory = false
+        ledgerMultiSelect = false
+        ledgerSelected.clear()
+    }
 
     // ---- Miuix Nav 页面导航栈 ----
     val backStack = remember { mutableStateListOf<NavKey>(ScreenMain) }
@@ -131,10 +141,18 @@ fun MainScreen(
         AppLaunchRequests.requests.collect { request ->
             when (request) {
                 is AppLaunchRequests.OpenEditTxn -> {
+                    searchOpen = false
+                    exitLedgerSelection()
+                    showAddTransaction = false
+                    backStack.removeAll { it != ScreenMain }
                     switchTo(0)
                     pendingEditTxnId = request.txnId
                 }
+                AppLaunchRequests.OpenBackup -> {
+                    if (backStack.lastOrNull() != ScreenWebDav) backStack.add(ScreenWebDav)
+                }
                 AppLaunchRequests.OpenPhotoReview -> {
+                    exitLedgerSelection()
                     searchOpen = false
                     showAddTransaction = false
                     backStack.removeAll { it != ScreenMain }
@@ -143,8 +161,7 @@ fun MainScreen(
                 }
                 is AppLaunchRequests.OpenSharedImage -> {
                     searchOpen = false
-                    ledgerMultiSelect = false
-                    ledgerSelected.clear()
+                    exitLedgerSelection()
                     backStack.removeAll { it != ScreenMain }
                     sharedBillPhoto = request.uri
                     switchTo(0)
@@ -152,8 +169,7 @@ fun MainScreen(
             }
         }
     }
-    // 「问问」页是否要接收可见性事件：只在页面停稳、且确实切到/切离第 2 页时才变化，
-    // 避免把 pagerState.currentPage 直接塞进 pager content（滚动中每帧都读，造成整页重组）。
+    // 仅在翻页停稳后更新可见性，避免滚动期间重组整个 Pager。
     val settledPage by remember { derivedStateOf { pagerState.settledPage } }
     val surfaceColor = MiuixTheme.colorScheme.surface
     val homeBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
@@ -165,116 +181,127 @@ fun MainScreen(
         if (backStack.size > 1 && backStack.last() == page) backStack.removeAt(backStack.lastIndex)
     }
 
+    // 在 NavDisplay 及弹层之前注册，弹层优先消费返回，二级页由 NavDisplay 退栈。
+    BackHandler(enabled = backStack.size == 1 && (ledgerMultiSelect || selectedTab != 0)) {
+        if (ledgerMultiSelect) {
+            exitLedgerSelection()
+        } else {
+            switchTo(0)
+        }
+    }
+
     NavDisplay(
         backStack = backStack,
         onBack = {
-            when {
-                ledgerMultiSelect -> { ledgerMultiSelect = false; ledgerSelected.clear() }
-                backStack.size > 1 -> backStack.removeAt(backStack.lastIndex)
-                else -> (context as? android.app.Activity)?.finish()
-            }
+            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         },
-        // 与旧版 NavDisplayTransitionEffects.Default 等价：开启圆角裁剪、按设备屏幕圆角取值、暗化 0.5
         effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
     ) {
         entry<ScreenMain> {
-                val blurActive = isRuntimeShaderSupported()
-                Scaffold(
-                    bottomBar = {
-                        val bottomBarAlpha by animateFloatAsState(
-                            targetValue = if (searchOpen) 0f else 1f,
-                            animationSpec = tween(200),
-                            label = "homeBottomBarAlpha",
-                        )
-                        AnimatedContent(
-                            modifier = Modifier.graphicsLayer { alpha = bottomBarAlpha },
-                            targetState = if (ledgerMultiSelect) "ledger" else "tabs",
-                            transitionSpec = {
-                                fadeIn(tween(280)) + slideInVertically(initialOffsetY = { it }) togetherWith
-                                    fadeOut(tween(280)) + slideOutVertically(targetOffsetY = { it })
-                            }
-                        ) { st ->
-                            when (st) {
-                                "ledger" -> ActionBar(
-                                    homeBackdrop = homeBackdrop,
-                                    items = listOf(
-                                        ActionSpec("取消", AppIcons.Close, { ledgerMultiSelect = false; ledgerSelected.clear() }),
-                                        ActionSpec(
-                                            "删除(${ledgerSelected.size})",
-                                            AppIcons.Delete,
-                                            {
-                                                viewModel.deleteTransactions(ledgerSelected.toList())
-                                                ledgerMultiSelect = false; ledgerSelected.clear()
-                                            },
-                                            enabled = ledgerSelected.isNotEmpty()
-                                        )
+            Scaffold(
+                bottomBar = {
+                    val bottomBarAlpha by animateFloatAsState(
+                        targetValue = if (searchOpen) 0f else 1f,
+                        animationSpec = tween(200),
+                        label = "homeBottomBarAlpha",
+                    )
+                    AnimatedContent(
+                        modifier = Modifier.graphicsLayer { alpha = bottomBarAlpha },
+                        targetState = if (ledgerMultiSelect) "ledger" else "tabs",
+                        transitionSpec = {
+                            fadeIn(tween(280)) + slideInVertically(initialOffsetY = { it }) togetherWith
+                                fadeOut(tween(280)) + slideOutVertically(targetOffsetY = { it })
+                        }
+                    ) { st ->
+                        when (st) {
+                            "ledger" -> ActionBar(
+                                homeBackdrop = homeBackdrop,
+                                items = listOf(
+                                    ActionSpec("取消", AppIcons.Close, { exitLedgerSelection() }),
+                                    ActionSpec("改分类", AppIcons.AppData, { changeCategory = true },
+                                        enabled = ledgerSelected.isNotEmpty()),
+                                    ActionSpec(
+                                        "删除(${ledgerSelected.size})",
+                                        AppIcons.Delete,
+                                        {
+                                            pendingDeletion = ledgerSelected.toList()
+                                            deletionCount = pendingDeletion.size
+                                        },
+                                        enabled = ledgerSelected.isNotEmpty()
                                     )
                                 )
-                                else -> GlassNavigationBar(
-                                    // OS4 玻璃导航栏：四个 tab 等宽，右侧「+」作为独立尾部操作。
-                                    // 背景采样源是 Scaffold 内容层的 homeBackdrop，不在采样范围内。
-                                    items = listOf(
-                                        GlassNavigationItem(AppIcons.AfterSalesPolicy, label = "记账"),
-                                        GlassNavigationItem(AppIcons.AppData, label = "报表"),
-                                        GlassNavigationItem(AppIcons.Ai, label = "问问"),
-                                        GlassNavigationItem(AppIcons.AppSettings, label = "设置"),
-                                    ),
-                                    selectedIndex = selectedTab,
-                                    onSelect = { if (!searchOpen) switchTo(it) },
-                                    backdrop = homeBackdrop,
-                                    // 官方示例用 24dp：不写 modifier 会撑满屏幕两边
-                                    modifier = Modifier.padding(horizontal = 24.dp),
-                                    trailingAction = {
-                                        GlassIconButton(
-                                            onClick = { if (!searchOpen) showAddTransaction = true },
-                                            backdrop = homeBackdrop,
-                                            size = GlassNavigationBarDefaults.Height,
-                                        ) {
-                                            Icon(
-                                                imageVector = AppIcons.Add,
-                                                contentDescription = "记一笔",
-                                            )
-                                        }
-                                    },
-                                )
-                            }
+                            )
+                            else -> GlassNavigationBar(
+                                // OS4 玻璃导航栏：五个 tab 等宽，右侧「+」作为独立尾部操作。
+                                // 背景采样源是 Scaffold 内容层的 homeBackdrop，不在采样范围内。
+                                items = listOf(
+                                    GlassNavigationItem(AppIcons.AfterSalesPolicy, label = "记账"),
+                                    GlassNavigationItem(AppIcons.Calendar, label = "日历"),
+                                    GlassNavigationItem(AppIcons.AppData, label = "报表"),
+                                    GlassNavigationItem(AppIcons.Ai, label = "问问"),
+                                    GlassNavigationItem(AppIcons.Profile, label = "我的"),
+                                ),
+                                selectedIndex = selectedTab,
+                                onSelect = { if (!searchOpen) switchTo(it) },
+                                backdrop = homeBackdrop,
+                                // 官方示例用 24dp：不写 modifier 会撑满屏幕两边
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                trailingAction = {
+                                    GlassIconButton(
+                                        onClick = { if (!searchOpen) showAddTransaction = true },
+                                        backdrop = homeBackdrop,
+                                        size = GlassNavigationBarDefaults.Height,
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Add,
+                                            contentDescription = "记一笔",
+                                        )
+                                    }
+                                },
+                            )
                         }
-                    },
-                ) { innerPadding ->
-                    // GlassDialog needs the Scaffold overlay host, including for errors and review.
-                    val photoPicker = rememberBillPhotoPicker(
-                        backdrop = homeBackdrop,
-                        canReview = settledPage == 0 && selectedTab == 0 && !searchOpen && !showAddTransaction &&
-                            backStack.lastOrNull() == ScreenMain,
-                        insert = viewModel::insertNow,
-                        sharedImage = sharedBillPhoto,
-                        onSharedImageHandled = { if (sharedBillPhoto == it) sharedBillPhoto = null },
-                    )
-                    Box(Modifier.fillMaxSize().layerBackdrop(homeBackdrop)) {
-                    // 多选状态下，安卓返回键先退出多选，而不是直接退出 App
-                    BackHandler(enabled = ledgerMultiSelect) {
-                        ledgerMultiSelect = false; ledgerSelected.clear()
                     }
+                },
+            ) { innerPadding ->
+                DeleteConfirmation(
+                    show = pendingDeletion.isNotEmpty() && ledgerMultiSelect,
+                    backdrop = homeBackdrop,
+                    title = "删除 $deletionCount 笔账单？",
+                    summary = "删除后无法撤销。",
+                    onDismiss = { pendingDeletion = emptyList() },
+                ) {
+                    viewModel.deleteTransactions(pendingDeletion)
+                    exitLedgerSelection()
+                }
+                if (changeCategory && ledgerMultiSelect) {
+                    BatchCategory(viewModel, ledgerSelected.toList(), homeBackdrop) { done ->
+                        changeCategory = false
+                        if (done) exitLedgerSelection()
+                    }
+                }
+                val photoPicker = rememberBillPhotoPicker(
+                    backdrop = homeBackdrop,
+                    canReview = settledPage == 0 && selectedTab == 0 && !searchOpen && !showAddTransaction && !ledgerMultiSelect &&
+                        backStack.lastOrNull() == ScreenMain,
+                    sharedImage = sharedBillPhoto,
+                    onSharedImageHandled = { if (sharedBillPhoto == it) sharedBillPhoto = null },
+                )
+                Box(Modifier.fillMaxSize().layerBackdrop(homeBackdrop)) {
                     HorizontalPager(
                         state = pagerState,
-                        // 搜索是叠加层：不禁用滑动的话可以在搜索态下切页，搜索页会盖到别的页上
-                        userScrollEnabled = !searchOpen,
-                        // Do not retain off-screen charts and backdrop layers at rest.
+                        // 搜索和多选都属于记账页，操作时锁定当前标签。
+                        userScrollEnabled = !searchOpen && !ledgerMultiSelect,
                         beyondViewportPageCount = 0,
                     ) { page ->
                         when (page) {
                             0 -> LedgerPage(
                                 viewModel = viewModel,
-                                bottomPadding = homeBottomPadding,
+                                bottomPadding = innerPadding.calculateBottomPadding(),
                                 multiSelect = ledgerMultiSelect,
                                 selectedIds = ledgerSelected,
                                 onEnterMultiSelect = {
                                     ledgerMultiSelect = true
                                     ledgerSelected.add(it)
-                                },
-                                onExitMultiSelect = {
-                                    ledgerMultiSelect = false
-                                    ledgerSelected.clear()
                                 },
                                 pendingEditTxnId = pendingEditTxnId,
                                 onConsumePendingEdit = { pendingEditTxnId = null },
@@ -289,75 +316,81 @@ fun MainScreen(
                                         !photoPicker.picking && !viewModel.hasPendingWrites
                                 },
                             )
-                            1 -> ReportPage(
+                            1 -> CalendarPage(viewModel, innerPadding.calculateBottomPadding())
+                            2 -> ReportPage(
                                 viewModel = viewModel,
-                                bottomPadding = homeBottomPadding,
+                                bottomPadding = innerPadding.calculateBottomPadding(),
                             )
-                            2 -> AskPage(
+                            3 -> AskPage(
+                                mainViewModel = viewModel,
                                 // 用 settledPage 而非 currentPage：后者在滚动过程中每帧都可能变化，
                                 // 会让 AskPage 在整段翻页动画里持续重组；settledPage 只在停稳后更新。
-                                isVisible = settledPage == 2,
+                                isVisible = settledPage == 3,
                                 onInsert = { viewModel.insertNow(it) },
                                 onUpdate = { viewModel.updateNow(it) },
                                 onDelete = { viewModel.deleteNow(it) },
                             )
-                            3 -> SettingsPage(
-                                onAboutClick = { pushPage(ScreenMain, ScreenAbout) },
-                                onPermissionCheckClick = { pushPage(ScreenMain, ScreenPermissionCheck) },
-                                onWebDavBackupClick = { pushPage(ScreenMain, ScreenWebDav) },
-                                onThemeChange = onThemeChange,
-                                refreshKey = 0,
-                                showBack = false,
-                                bottomPadding = homeBottomPadding,
-                                islandMode = islandMode,
-                                onIslandModeChange = onIslandModeChange,
+                            4 -> MinePage(viewModel, innerPadding.calculateBottomPadding(),
+                                settings = { pushPage(ScreenMain, ScreenSettings) },
+                                categories = { pushPage(ScreenMain, ScreenCategories) },
+                                recurring = { pushPage(ScreenMain, ScreenRecurring) },
+                                rules = { pushPage(ScreenMain, ScreenRules) },
+                                refunds = { pushPage(ScreenMain, ScreenRefunds) },
+                                annual = { pushPage(ScreenMain, ScreenYear) },
                             )
                         }
                     }
-
-
-
-                    AddTransactionDialog(
-                        show = showAddTransaction,
-                        backdrop = homeBackdrop,
-                        onDismiss = { showAddTransaction = false },
-                        onAdd = {
-                            viewModel.addTransaction(it)
-                            showAddTransaction = false
-                        },
-                    )
-                    }
+                }
+                AddTransactionDialog(
+                    show = showAddTransaction,
+                    backdrop = homeBackdrop,
+                    onDismiss = { showAddTransaction = false },
+                    onAdd = {
+                        viewModel.addTransaction(it)
+                        showAddTransaction = false
+                    },
+                )
+                SearchWithFilters(viewModel, searchOpen, onDismissRequest = { searchOpen = false }) { filters, trigger ->
                     GlassSearchOverlay(
+                        trailing = trigger,
                         expanded = searchOpen,
                         onDismissRequest = { searchOpen = false },
                         label = "搜索账单",
-                        hazeState = searchHazeState,
-                        backdrop = homeBackdrop,
-                    ) { query ->
+                    ) { query, searchListState ->
                         // 在 lambda 内收集：只有搜索层展开时才会订阅，账单变化不再重组整个 Pager
-                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+                        val (transactions, statistics) = viewModel.ledger.collectAsStateWithLifecycle().value
                         val q = query.trim()
-                        val results = remember(q, transactions) {
-                            val numeric = q.all { it.isDigit() || it == '.' || it == ',' }
-                            if (q.isEmpty()) emptyList() else transactions.filter { t ->
-                                t.note?.contains(q, ignoreCase = true) == true ||
-                                    t.category.contains(q, ignoreCase = true) ||
-                                    (numeric && "%.2f".format(t.amount).contains(q))
-                            }
-                        }
+                        val results = remember(q, transactions, filters) { filters.find(transactions, q) }
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            state = searchListState,
+                            modifier = Modifier.fillMaxSize().overScrollVertical(),
+                            overscrollEffect = null,
                             contentPadding = PaddingValues(
-                                // 顶部让出状态栏 + 搜索框，底部让出悬浮底栏与 + 按钮
                                 top = 76.dp + WindowInsets.statusBars.asPaddingValues()
                                     .calculateTopPadding(),
-                                bottom = 140.dp,
+                                bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                             ),
                         ) {
-                            if (q.isEmpty()) {
+                            if (results.isNotEmpty()) item {
+                                val summary = remember(results, statistics) {
+                                    val ids = results.mapTo(HashSet()) { it.id }
+                                    statistics.filter { it.id in ids }.totals()
+                                }
+                                Text(summary, style = MiuixTheme.textStyles.footnote1, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+                            }
+                            if (results.isNotEmpty()) item {
+                                TextButton(text = "多选全部结果（${results.size}）", modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    onClick = {
+                                        ledgerSelected.clear()
+                                        ledgerSelected.addAll(results.map { it.id })
+                                        searchOpen = false
+                                        ledgerMultiSelect = true
+                                    })
+                            }
+                            if (q.isEmpty() && filters == Filters()) {
                                 item {
                                     Text(
-                                        "输入备注、分类或金额",
+                                        "输入备注、分类或金额，多个关键词用空格分隔",
                                         style = MiuixTheme.textStyles.body2,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         textAlign = TextAlign.Center,
@@ -405,7 +438,25 @@ fun MainScreen(
                         }
                     }
                 }
+            }
         }
+        entry<ScreenSettings> {
+            SettingsPage(
+                vm = viewModel,
+                onBack = { popPage(ScreenSettings) },
+                onAboutClick = { pushPage(ScreenSettings, ScreenAbout) },
+                onPermissionCheckClick = { pushPage(ScreenSettings, ScreenPermissionCheck) },
+                onWebDavBackupClick = { pushPage(ScreenSettings, ScreenWebDav) },
+                onThemeChange = onThemeChange,
+                islandMode = islandMode,
+                onIslandModeChange = onIslandModeChange,
+            )
+        }
+        entry<ScreenYear> { AnnualPage(viewModel) { popPage(ScreenYear) } }
+        entry<ScreenCategories> { CategoryManager { popPage(ScreenCategories) } }
+        entry<ScreenRecurring> { RecurringManager { popPage(ScreenRecurring) } }
+        entry<ScreenRules> { KeywordPage { popPage(ScreenRules) } }
+        entry<ScreenRefunds> { RefundPage(viewModel) { popPage(ScreenRefunds) } }
         entry<ScreenAbout> {
             AboutPage(onBack = { popPage(ScreenAbout) }, onLicenseClick = { pushPage(ScreenAbout, ScreenLicense) })
         }

@@ -17,10 +17,13 @@ class ShizhangApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.zhaoyi.shizhang.data.CustomCategories.init(this)
+        com.zhaoyi.shizhang.data.CategoryRules.init(this)
 
         appScope.launch(Dispatchers.IO) {
             try {
                 database.openHelper.writableDatabase
+                if (database.transactionDao().hasRules()) com.zhaoyi.shizhang.data.RecurringWorker.schedule(this@ShizhangApp)
             } catch (e: Exception) {
                 android.util.Log.e("ShizhangApp", "Room pre-init failed", e)
             }

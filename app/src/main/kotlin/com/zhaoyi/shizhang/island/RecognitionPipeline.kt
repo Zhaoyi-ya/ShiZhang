@@ -7,6 +7,9 @@ import com.zhaoyi.shizhang.data.INCOME_CATEGORIES_TEXT
 import com.zhaoyi.shizhang.data.Transaction
 import com.zhaoyi.shizhang.data.TransactionType
 import com.zhaoyi.shizhang.data.normalizeCategory
+import com.zhaoyi.shizhang.data.CategoryRules
+import com.zhaoyi.shizhang.data.categoryFor
+import com.zhaoyi.shizhang.data.categoriesFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -218,11 +221,13 @@ object RecognitionPipeline {
         } else {
             parseDateTime(date, time) ?: return null
         }
+        val fields = listOfNotNull(order.textField("itemName"), order.textField("brandName"), order.textField("storeName"))
+        val matched = CategoryRules.rules.value.categoryFor(type, fields, categoriesFor(type))
         return Transaction(
             amount = amount,
             type = type,
-            category = normalizeCategory(order.textField("category") ?: "其他", type),
-            note = listOfNotNull(order.textField("itemName"), order.textField("brandName"), order.textField("storeName"))
+            category = matched ?: normalizeCategory(order.textField("category") ?: "其他", type),
+            note = fields
                 .joinToString(" · ").take(200).ifBlank { null },
             date = happenedAt,
         )
@@ -387,7 +392,7 @@ object RecognitionPipeline {
      * 重点约束了"什么不是金额"——柜号、重量、时长、条件费率、电话号等数字
      * 不得当作 orderAmount，避免截图中的无关数字被误记成账单。
      */
-    val DEFAULT_PROMPT = """你是订单与账单信息提取引擎。请从截图中提取订单与"已发生的"资金变动，输出严格受控的 JSON。
+    val DEFAULT_PROMPT get() = """你是订单与账单信息提取引擎。请从截图中提取订单与"已发生的"资金变动，输出严格受控的 JSON。
 
 最高优先级规则（不可违反）：
 1. 仅输出纯 JSON。禁止 Markdown、代码块、解释文字。
@@ -405,7 +410,7 @@ object RecognitionPipeline {
 - storeName: 门店/商家名（仅门店名，去掉品牌前缀）
 - orderAmount: 仅当"已经发生的资金变动"才填写，格式含符号如 "¥156.40"
 - itemName: 商品名（取第一个）
-- category: 记账分类。支出用（${EXPENSE_CATEGORIES_TEXT}），收入用（${INCOME_CATEGORIES_TEXT}）；只能原样取其中一个，不要自创
+- category: 记账分类。支出用（${EXPENSE_CATEGORIES_TEXT}），收入用（${INCOME_CATEGORIES_TEXT}）；按商品、商家和用途选最贴切的分类，具体分类优先于宽泛分类。列表顺序不代表优先级。只能原样选一个，无法判断时用「其他」
 - date: 该笔记录自身显示的日期（如 2026-08-01 或 8月1日）；星期几换算本周日期；今天/昨天/前天同理；禁止用当前日期占位，也禁止留空
 - time: 该笔记录自身显示的时间（如 16:30）
 

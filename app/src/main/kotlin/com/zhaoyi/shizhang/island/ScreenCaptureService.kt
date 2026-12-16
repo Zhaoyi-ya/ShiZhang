@@ -1,5 +1,7 @@
 package com.zhaoyi.shizhang.island
 
+import androidx.room.withTransaction
+import com.zhaoyi.shizhang.data.Pending
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -144,7 +146,22 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        AppDatabase.getInstance(applicationContext).transactionDao().insertAll(transactions)
+        val db = AppDatabase.getInstance(applicationContext)
+        val dao = db.transactionDao()
+        val review = db.withTransaction {
+            val suspect = transactions.withIndex().any { (i, t) ->
+                dao.matches(t.type, t.amount, t.date) || dao.pendingMatch(t.type, t.amount, t.date) ||
+                    transactions.take(i).any { it.type == t.type && it.amount == t.amount &&
+                        kotlin.math.abs(it.date - t.date) <= 120_000L }
+            }
+            if (suspect) dao.enqueue(transactions.map(::Pending)) else dao.insertAll(transactions)
+            suspect
+        }
+        if (review) {
+            IslandNotifier.photoStatus(applicationContext, transactions.size)
+            toast("疑似重复，本次截图已转入待核对，请打开拾账确认")
+            return
+        }
         val count = transactions.size
         val title = if (count > 1) "已记 $count 笔" else "已记一笔"
         val body = if (count > 1) "共 ¥%.2f".format(transactions.sumOf { it.amount }) else {

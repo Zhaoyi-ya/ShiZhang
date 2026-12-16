@@ -37,7 +37,7 @@ import com.zhaoyi.shizhang.data.TransactionType
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -87,9 +87,16 @@ fun AddTransactionDialog(
     val initCal = Calendar.getInstance().apply { timeInMillis = date }
     var amountText by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(TransactionType.EXPENSE) }
-    var categoryIndex by remember { mutableStateOf(0) }
+    var excluded by remember { mutableStateOf(false) }
+    var chosenCategory by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf("") }
-    val activeCategories = categoriesFor(type)
+    fun available(kind: TransactionType): List<String> {
+        val options = categoriesFor(kind)
+        val old = (editing ?: draft)?.takeIf { it.type == kind }?.category
+        return if (old != null && old !in options) options + old else options
+    }
+    val activeCategories = available(type)
+    val activeCategory = chosenCategory?.takeIf { it in activeCategories } ?: activeCategories.first()
 
     // GlassSegmentedTabRow 要求非空 Backdrop；关闭模糊时用空采样源兜底
     val segBackdrop = backdrop ?: rememberLayerBackdrop {}
@@ -122,21 +129,19 @@ fun AddTransactionDialog(
     val initial = editing ?: draft
     LaunchedEffect(show, initial) {
         if (show) {
+            excluded = initial?.excluded ?: false
             if (initial != null) {
-                amountText = initial.amount.takeIf(Double::isFinite)
+                amountText = initial.amount.takeIf { it.isFinite() && it > 0 }
                     ?.let { java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()
                 type = initial.type
-                // 旧数据的分类可能不在当前清单里（清单扩充/类型不匹配），不能 coerceAtLeast(0)
-                // —— 那会静默把分类改成第一项「餐饮」。先收敛到合法值，再取索引。
-                val allowed = categoriesFor(type)
-                val safe = com.zhaoyi.shizhang.data.normalizeCategory(initial.category, type)
-                categoryIndex = allowed.indexOf(safe).coerceAtLeast(0)
+                // 历史分类可随原账单保留，不把它加入新账单的选项。
+                chosenCategory = initial.category
                 note = initial.note.orEmpty()
                 date = initial.date
             } else {
                 amountText = ""
                 type = TransactionType.EXPENSE
-                categoryIndex = 0
+                chosenCategory = null
                 note = ""
                 date = System.currentTimeMillis()
             }
@@ -145,26 +150,23 @@ fun AddTransactionDialog(
 
     GlassBottomSheet(
         show = show,
+        progressiveBlur = true,
         backdrop = backdrop,
         title = when {
             draft != null -> draftTitle
             editing != null -> "编辑记录"
             else -> "记一笔"
         },
-        startAction = {
-            IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
-                Icon(AppIcons.LightClose, "关闭", tint = MiuixTheme.colorScheme.onBackground)
-            }
-        },
+        startAction = { SheetClose(onClick = onDismiss) },
         endAction = {
-            IconButton(onClick = {
-                val amt = amountText.toDoubleOrNull()
-                if (amt == null || !amt.isFinite() || amt <= 0) return@IconButton
+            val amount = amountText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+            SheetConfirm(enabled = amount != null) {
+                val amt = amount ?: return@SheetConfirm
                 val t = if (initial != null) {
                     initial.copy(
                         amount = amt,
                         type = type,
-                        category = activeCategories[categoryIndex],
+                        category = activeCategory,
                         note = note.takeIf { it.isNotBlank() },
                         date = date,
                     )
@@ -172,20 +174,21 @@ fun AddTransactionDialog(
                     Transaction(
                         amount = amt,
                         type = type,
-                        category = activeCategories[categoryIndex],
+                        category = activeCategory,
                         note = note.takeIf { it.isNotBlank() },
                         date = date,
                     )
                 }
-                onAdd(t)
-            }) { Icon(AppIcons.LightOk, "保存", tint = MiuixTheme.colorScheme.onBackground) }
+                onAdd(t.copy(excluded = excluded))
+            }
         },
         onDismissRequest = onDismiss,
         onDismissFinished = onDismissFinished
-    ) {
+    ) { padding ->
         Box(Modifier.fillMaxWidth()) {
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)
+                Modifier.overScrollVertical().verticalScroll(rememberScrollState(), overscrollEffect = null)
+                    .padding(padding).padding(horizontal = 8.dp)
             ) {
                 Spacer(Modifier.height(4.dp))
                 GlassSegmentedTabRow(
@@ -193,7 +196,7 @@ fun AddTransactionDialog(
                     selectedIndex = if (type == TransactionType.EXPENSE) 0 else 1,
                     onSelect = {
                         type = if (it == 0) TransactionType.EXPENSE else TransactionType.INCOME
-                        categoryIndex = 0
+                        chosenCategory = null
                     },
                     backdrop = segBackdrop,
                     modifier = Modifier.fillMaxWidth(),
@@ -215,11 +218,11 @@ fun AddTransactionDialog(
                 var categoryExpanded by remember { mutableStateOf(false) }
                 ExpandablePreferenceCard(
                     title = "分类",
-                    summary = activeCategories[categoryIndex],
+                    summary = activeCategory,
                     expanded = categoryExpanded,
                     onExpandedChange = { categoryExpanded = it },
                     startAction = {
-                        val visual = categoryVisual(activeCategories[categoryIndex])
+                        val visual = categoryVisual(activeCategory)
                         Icon(
                             imageVector = visual.icon,
                             contentDescription = null,
@@ -236,15 +239,15 @@ fun AddTransactionDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         maxItemsInEachRow = 4,
                     ) {
-                        activeCategories.forEachIndexed { i, cat ->
+                        activeCategories.forEach { cat ->
                             val v = categoryVisual(cat)
-                            val selected = i == categoryIndex
+                            val selected = cat == activeCategory
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        categoryIndex = i
+                                        chosenCategory = cat
                                         categoryExpanded = false
                                     }
                                     .padding(vertical = 6.dp),
@@ -280,7 +283,7 @@ fun AddTransactionDialog(
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = cat,
+                                    text = cat.substringAfter(" › "),
                                     style = MiuixTheme.textStyles.footnote1,
                                     color = if (selected) {
                                         MiuixTheme.colorScheme.primary
@@ -318,6 +321,10 @@ fun AddTransactionDialog(
                     colors = TextFieldDefaults.textFieldColors(
                             backgroundColor = fieldBackground(),
                         ),
+                )
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "不计入统计", summary = "保留流水，汇总、报表和问问不计入此笔",
+                    checked = excluded, onCheckedChange = { excluded = it },
                 )
                 Spacer(Modifier.height(16.dp))
             }

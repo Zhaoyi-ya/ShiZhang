@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,10 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.rememberHazeState
 import com.zhaoyi.shizhang.data.Transaction
 import com.zhaoyi.shizhang.data.TransactionType
 import top.yukonga.miuix.kmp.basic.Card
@@ -42,6 +39,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
@@ -64,11 +62,9 @@ private class DaySummary {
 fun LedgerPage(
     viewModel: MainViewModel,
     bottomPadding: androidx.compose.ui.unit.Dp = 72.dp,
-    onSettingsClick: () -> Unit = {},
     multiSelect: Boolean = false,
     selectedIds: androidx.compose.runtime.snapshots.SnapshotStateList<String> = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateListOf() },
     onEnterMultiSelect: (String) -> Unit = {},
-    onExitMultiSelect: () -> Unit = {},
     pendingEditTxnId: String? = null,
     onConsumePendingEdit: () -> Unit = {},
     searchExpanded: Boolean = false,
@@ -76,41 +72,43 @@ fun LedgerPage(
     onBillPhotoClick: () -> Unit,
     recognizingPhoto: Boolean,
     canRelease: () -> Boolean,
-    enableBlur: Boolean = true,
-    blurStyle: String = "progressive"
 ) {
-    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    val (transactions, statistics) = viewModel.ledger.collectAsStateWithLifecycle().value
     var editingTx by remember { mutableStateOf<Transaction?>(null) }
     var showEditTx by remember { mutableStateOf(false) }
-    val host = androidx.compose.ui.platform.LocalContext.current as? com.zhaoyi.shizhang.MainActivity
+    val host = androidx.activity.compose.LocalActivity.current as? com.zhaoyi.shizhang.MainActivity
     val canReleaseNow by androidx.compose.runtime.rememberUpdatedState(canRelease)
     androidx.compose.runtime.DisposableEffect(host) {
         host?.idleLedger = { !showEditTx && canReleaseNow() }
         onDispose { host?.idleLedger = null }
     }
 
-    // 点击「记一笔」通知后，打开对应账单的编辑面板（方便识别出错时立即改正）
-    LaunchedEffect(pendingEditTxnId, transactions) {
-        if (pendingEditTxnId != null) {
-            val tx = transactions.firstOrNull { it.id == pendingEditTxnId }
-            if (tx != null) {
-                editingTx = tx
-                showEditTx = true
-                onConsumePendingEdit()
-            }
+    // 通知可能早于 Room 首次推送，也可能指向已删除的账单。
+    LaunchedEffect(pendingEditTxnId) {
+        val id = pendingEditTxnId ?: return@LaunchedEffect
+        val tx = viewModel.transactionById(id)
+        if (tx != null) {
+            editingTx = tx
+            showEditTx = true
+        } else if (host != null) {
+            android.widget.Toast.makeText(host, "账单已不存在", android.widget.Toast.LENGTH_SHORT).show()
         }
+        onConsumePendingEdit()
     }
 
     val zone = java.time.ZoneId.systemDefault()
     val today = java.time.LocalDate.now(zone)
     val dayFormat = remember { java.time.format.DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.getDefault()) }
-    // Room already returns descending timestamps. Reuse that order and compute each day's totals once.
-    val dayGroups = remember(transactions, zone) {
+    // 保持 Room 已按日期倒序排列的顺序。
+    val dayGroups = remember(transactions, statistics, zone) {
         val groups = linkedMapOf<java.time.LocalDate, DaySummary>()
         for (t in transactions) {
-            val day = java.time.Instant.ofEpochMilli(t.date).atZone(zone).toLocalDate()
+            val day = t.day(zone)
             val group = groups.getOrPut(day) { DaySummary() }
             group.rows.add(t)
+        }
+        for (t in statistics) {
+            val group = groups.getValue(t.day(zone))
             if (t.type == TransactionType.INCOME) group.income += t.amount else group.expense += t.amount
         }
         groups
@@ -131,77 +129,47 @@ fun LedgerPage(
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
 
-    // 页面级 backdrop：只捕获本页内容（LazyColumn），顶栏作为兄弟节点消费它，
-    // 绝不把顶栏本身放进被捕获的层里——否则会形成自引用层，在小米的
-    // MiBackgroundBlurBlend 上触发 SIGSEGV 闪退。对齐 Miuix 示例 app 的每页
-    // rememberBlurBackdrop + BlurredBar 模式。
     val surfaceColor = MiuixTheme.colorScheme.surface
-    val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
+    val backdrop = if (isRuntimeShaderSupported()) {
         rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
-    val blurActive = backdrop != null
-    val hazeState = rememberHazeState()
-    val useProgressive = blurStyle == "progressive" && blurActive
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
     // 顶栏在搜索态淡出，与 MainScreen 的覆盖层共享同一个 expanded 状态
     val topBarAlpha = rememberGlassSearchBarAlpha(searchExpanded)
 
     Scaffold(
         topBar = {
-            BlurTopBar(
+            CollapseTopBar(
+                title = "记账",
+                scrollBehavior = scrollBehavior,
+                listState = listState,
                 backdrop = backdrop,
-                blurActive = blurActive,
-                useProgressive = useProgressive,
-                hazeState = hazeState,
                 modifier = Modifier.glassSearchBarTransition(searchExpanded) { topBarAlpha.value },
             ) {
-                CollapseTopBar(
-                    title = "记账",
-                    scrollBehavior = scrollBehavior,
-                    actions = {
-                        if (!searchExpanded) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GlassTopIconButton(
-                                    onClick = onBillPhotoClick,
-                                    backdrop = backdrop,
-                                    scrolled = listState.canScrollBackward,
-                                ) {
-                                    if (recognizingPhoto) {
-                                        top.yukonga.miuix.kmp.basic.CircularProgressIndicator(size = 22.dp)
-                                    } else {
-                                        Icon(AppIcons.Album, contentDescription = "从相册识别账单")
-                                    }
-                                }
-                                GlassTopIconButton(
-                                    onClick = onSearchClick,
-                                    backdrop = backdrop,
-                                    scrolled = listState.canScrollBackward,
-                                ) {
-                                    Icon(AppIcons.Search, contentDescription = "搜索")
-                                }
+                if (!searchExpanded) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassIconButton(onClick = onBillPhotoClick) {
+                            if (recognizingPhoto) {
+                                top.yukonga.miuix.kmp.basic.CircularProgressIndicator(size = 22.dp)
+                            } else {
+                                Icon(AppIcons.Album, "从相册识别账单", Modifier.size(28.dp))
                             }
                         }
-                    },
-                    barColor = barColor
-                )
+                        GlassIconButton(onClick = onSearchClick) {
+                            Icon(AppIcons.Search, "搜索", Modifier.size(28.dp))
+                        }
+                    }
+                }
             }
-        }
+        },
     ) { innerPadding ->
-        // 进入搜索时整页内容一起淡出，与顶栏、搜索框共用同一条 150ms 曲线
-        BlurContentBox(
-            backdrop = backdrop,
-            useProgressive = useProgressive,
-            hazeState = hazeState,
-            modifier = Modifier.graphicsLayer { alpha = topBarAlpha.value },
-        ) {
+        PageContent(backdrop, Modifier.graphicsLayer { alpha = topBarAlpha.value }) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                modifier = Modifier.fillMaxSize().pageScroll(scrollBehavior),
+                overscrollEffect = null,
                 contentPadding = PaddingValues(
                     top = innerPadding.calculateTopPadding(),
-                    bottom = bottomPadding + 80.dp
+                    bottom = bottomPadding + 24.dp
                 )
             ) {
                 item {
@@ -241,20 +209,18 @@ fun LedgerPage(
                 }
             }
         }
-    AddTransactionDialog(
-        show = showEditTx,
-        backdrop = backdrop,
-        editing = editingTx,
-        onDismiss = { showEditTx = false },
-        onDismissFinished = { editingTx = null },
-        onAdd = { updated ->
-            if (editingTx != null) viewModel.updateTransaction(updated)
-            else viewModel.addTransaction(updated)
-            showEditTx = false
-        },
-    )
+        AddTransactionDialog(
+            show = showEditTx,
+            backdrop = backdrop,
+            editing = editingTx,
+            onDismiss = { showEditTx = false },
+            onDismissFinished = { editingTx = null },
+            onAdd = { updated ->
+                viewModel.updateTransaction(updated)
+                showEditTx = false
+            },
+        )
     }
-
 }
 
 @Composable
@@ -394,7 +360,7 @@ internal fun TransactionRow(
             Text(t.category, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onBackground)
             Spacer(Modifier.height(2.dp))
             val sub = if (t.note.isNullOrBlank()) t.category else t.note
-            val subText = "${timeFmt.format(Date(t.date))} | $sub"
+            val subText = (if (t.excluded) "不计统计 · " else if (t.refundOf != null) "关联退款 · " else "") + "${timeFmt.format(Date(t.date))} | $sub"
             Text(subText, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
         val sign = if (isIncome) "+" else "-"

@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,7 +33,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -75,10 +73,8 @@ enum class ReportPeriod { WEEK, MONTH, YEAR }
 fun ReportPage(
     viewModel: MainViewModel,
     bottomPadding: androidx.compose.ui.unit.Dp = 72.dp,
-    enableBlur: Boolean = true,
-    blurStyle: String = "progressive",
 ) {
-    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    val transactions = viewModel.ledger.collectAsStateWithLifecycle().value.statistics
     var period by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ReportPeriod.MONTH) }
     var offset by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -88,13 +84,11 @@ fun ReportPage(
     val listState = rememberLazyListState()
 
     val surfaceColor = MiuixTheme.colorScheme.surface
-    val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
+    val backdrop = if (isRuntimeShaderSupported()) {
         rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
     // 分段栏要求非空 Backdrop：关闭模糊时用一个只含底色的采样源兜底
     val tabBackdrop = backdrop ?: rememberLayerBackdrop { drawRect(surfaceColor) }
-    val blurActive = backdrop != null
-    val useProgressive = blurStyle == "progressive" && blurActive
 
     val range = remember(period, offset) { periodRange(period, offset) }
     val filtered = remember(transactions, range, mode) {
@@ -136,11 +130,10 @@ fun ReportPage(
             // 不需要任何自定义材质/描边。
             GlassTopAppBar(
                 title = "报表",
-                largeTitle = "报表",
+                isContentScrolled = listState.canScrollBackward,
                 scrollBehavior = scrollBehavior,
                 backdrop = backdrop,
-                // 渐进模糊：与设置里的「模糊样式=渐进」联动，官方由顶栏自己处理采样
-                progressiveBlur = useProgressive,
+                progressiveBlur = backdrop != null,
                 bottomContent = {
                     Column {
                         GlassSegmentedTabRow(
@@ -178,30 +171,30 @@ fun ReportPage(
         }
     ) { innerPadding ->
         Box(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().pageScroll(scrollBehavior),
+                overscrollEffect = null,
                 contentPadding = PaddingValues(
                     top = innerPadding.calculateTopPadding(),
-                    bottom = bottomPadding + WindowInsets.navigationBars.asPaddingValues()
-                        .calculateBottomPadding() + 16.dp,
+                    bottom = bottomPadding + 16.dp,
                     start = 16.dp,
                     end = 16.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                    item {
-                        DateNavigator(
-                            label = dateLabel,
-                            onPrev = { offset-- },
-                            onNext = { offset++ },
-                            onPick = { showDatePicker = true }
-                        )
-                    }
-
                 item {
+                    DateNavigator(
+                        label = dateLabel,
+                        onPrev = { offset-- },
+                        onNext = { offset++ },
+                        onPick = { showDatePicker = true }
+                    )
+                }
+
+                if (period == ReportPeriod.YEAR) item {
+                    AnnualSummary(transactions, range)
+                } else item {
                     SummaryGrid(
                         total = total,
                         avg = avg,
@@ -210,7 +203,6 @@ fun ReportPage(
                         mode = mode
                     )
                 }
-
                 item {
                     TrendCard(
                         period = period,
@@ -248,7 +240,6 @@ fun ReportPage(
                     CategoryCard(
                         transactions = filtered,
                         empty = filtered.isEmpty(),
-                        primaryColor = MiuixTheme.colorScheme.primary
                     )
                 }
             }
@@ -630,38 +621,16 @@ private fun PeriodTrendCard(
 private fun CategoryCard(
     transactions: List<Transaction>,
     empty: Boolean,
-    primaryColor: Color
 ) {
     Card {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "分类构成",
-                    fontSize = 15.sp,
-                    color = MiuixTheme.colorScheme.onSurface
-                )
-                Box(
-                    modifier = Modifier
-                        .background(MiuixTheme.colorScheme.primary.copy(0.12f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "主分类",
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.primary
-                    )
-                }
-            }
+            Text("分类构成", fontSize = 15.sp, color = MiuixTheme.colorScheme.onSurface)
             Spacer(Modifier.height(16.dp))
             if (empty) {
                 EmptyHint()
             } else {
                 val groups = remember(transactions) {
-                    transactions.groupBy { it.category }
+                    transactions.groupBy { it.category.substringBefore(" › ") }
                         .map { (cat, list) -> CatSummary(cat, list.sumOf { it.amount }, list.size) }
                         .sortedByDescending { it.amount }
                 }
@@ -1286,7 +1255,7 @@ private fun multiPeriodBuckets(
         val cal = Calendar.getInstance().apply { timeInMillis = range.start }
         axisLabels[i] = when (period) {
             ReportPeriod.WEEK -> "${cal.get(Calendar.WEEK_OF_YEAR)}周"
-            ReportPeriod.MONTH -> String.format("%02d月", cal.get(Calendar.MONTH) + 1)
+            ReportPeriod.MONTH -> String.format(java.util.Locale.ROOT, "%02d月", cal.get(Calendar.MONTH) + 1)
             ReportPeriod.YEAR -> "${cal.get(Calendar.YEAR)}年"
         }
         pointLabels[i] = when (period) {

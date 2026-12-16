@@ -8,16 +8,6 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 账本查询工具集：给「AI 问账」提供本地数据访问能力。
- *
- * 设计原则：
- * 1. **算数全部在本地完成**。模型只负责决定「查什么」和「怎么表述」，绝不参与加减乘除。
- * 2. **不暴露 SQL**。工具参数是受限的日期 + 枚举，杜绝注入与字段幻觉。
- * 3. **只读**。这里没有任何写操作方法。
- *
- * 工具返回值统一是紧凑 JSON 字符串，直接回填到模型的 tool 消息里。
- */
-/**
  * 账本写操作通道。做成回调集合而不是持有 DAO，是为了让 [LedgerTools] 保持纯函数、便于单测；
  * 为 null 或某个字段为 null 时，对应工具会直接报「只读模式」。
  */
@@ -27,6 +17,7 @@ class LedgerActions(
     val delete: (suspend (String) -> Unit)? = null,
 )
 
+/** 在本地统计账单，写操作仅通过传入的 LedgerActions 执行。 */
 object LedgerTools {
 
     /** 明细查询的硬上限，防止模型一次要求过多数据把上下文撑爆。 */
@@ -277,8 +268,7 @@ object LedgerTools {
         insert: (suspend (Transaction) -> Unit)?,
     ): String {
         if (insert == null) return errorJson("当前为只读模式，无法写入账单")
-        val amount = args.optDouble("amount", 0.0)
-        if (amount <= 0.0) return errorJson("金额必须大于 0，请先向用户确认具体金额")
+        val amount = args.positiveAmount() ?: return errorJson("金额必须有效且四舍五入后至少为 0.01 元")
         val typeStr = args.optString("type", "").trim()
         if (typeStr != "expense" && typeStr != "income") {
             return errorJson("type 只能是 expense 或 income，请先确认是支出还是收入")
@@ -294,7 +284,7 @@ object LedgerTools {
         val date = parseDay(dateStr) ?: System.currentTimeMillis()
 
         val txn = Transaction(
-            amount = round2(amount),
+            amount = amount,
             type = if (typeStr == "income") TransactionType.INCOME else TransactionType.EXPENSE,
             category = category,
             note = note,
@@ -341,15 +331,16 @@ object LedgerTools {
             "income" -> TransactionType.INCOME
             else -> return errorJson("type 只能是 expense 或 income，收到：$raw")
         }
-        val newAmount = if (args.has("amount")) args.optDouble("amount", 0.0) else existing.amount
-        if (newAmount <= 0.0) return errorJson("金额必须大于 0")
+        val newAmount = if (args.has("amount")) {
+            args.positiveAmount() ?: return errorJson("金额必须有效且四舍五入后至少为 0.01 元")
+        } else existing.amount
 
         val categoryArg = args.optString("category", "").trim()
         val allowed = categoriesFor(newType)
         val newCategory = when {
             categoryArg.isNotBlank() && categoryArg in allowed -> categoryArg
             categoryArg.isNotBlank() -> return errorJson("category 不在允许范围内，只能从这些里原样选一个：${allowed.joinToString("、")}")
-            existing.category in allowed -> existing.category
+            newType == existing.type || existing.category in allowed -> existing.category
             // 只改了收支方向，旧分类不属于新方向 → 必须让模型补一个，别替它猜
             else -> return errorJson(
                 "改了收入/支出方向后，原分类「${existing.category}」不适用于新方向，请补充 category：${allowed.joinToString("、")}"
@@ -367,7 +358,7 @@ object LedgerTools {
         } else existing.date
 
         val updated = existing.copy(
-            amount = round2(newAmount),
+            amount = newAmount,
             type = newType,
             category = newCategory,
             note = newNote,
@@ -567,6 +558,12 @@ object LedgerTools {
 
     private fun dayKey(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(ms))
+
+    private fun JSONObject.positiveAmount(): Double? {
+        val raw = optDouble("amount", Double.NaN)
+        if (!raw.isFinite() || raw <= 0.0) return null
+        return raw.toBigDecimal().setScale(2, java.math.RoundingMode.HALF_UP).toDouble().takeIf { it > 0.0 }
+    }
 
     private fun round2(v: Double): Double = Math.round(v * 100.0) / 100.0
 

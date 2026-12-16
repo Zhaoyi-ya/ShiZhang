@@ -1,6 +1,13 @@
 package com.zhaoyi.shizhang.ui
 
 import androidx.room.withTransaction
+import com.zhaoyi.shizhang.data.accountingRows
+import com.zhaoyi.shizhang.backup.backupAlert
+import com.zhaoyi.shizhang.backup.LocalBackupWorker
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.DocumentsContract
+import android.content.Intent
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import android.content.SharedPreferences
@@ -38,14 +45,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,7 +63,6 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.Alignment
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import com.zhaoyi.shizhang.backup.WebDavAutoFailure
 import com.zhaoyi.shizhang.backup.WebDavBackupWorker
@@ -78,7 +82,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
@@ -162,7 +166,6 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
     val blurOn = enableBlur && blurSupported
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop(backgroundColor = surface)
-    val hazeState = rememberHazeState()
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
 
@@ -350,7 +353,7 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
                 }
             }
             .commit()) {
-            configError = "无法保存，请检查本机密钥"
+            configError = SecurePrefs.KEY_ERROR
             return
         }
         focusManager.clearFocus()
@@ -376,7 +379,7 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
     }
 
     fun doBackup() = scope.launch {
-        if (prefs.locked()) { fail(IllegalStateException("无法解密本机配置，请恢复密钥或重新配置")); return@launch }
+        if (prefs.locked()) { fail(IllegalStateException(SecurePrefs.KEY_ERROR)); return@launch }
         if (!configured) { fail(IllegalStateException("请先配置备份服务")); return@launch }
         val backupUrl = url
         val backupDir = dir
@@ -399,6 +402,7 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
                     prefs.edit().putString("backup_digest", digest).apply()
                 recordWebDavBackupSuccess(prefs, backupUrl, destination)
             }
+            ctx.backupAlert(false)
             pruneOldWebDavBackups(webDavClient, backupDir)
             if (actual == name) "已备份 $name（${txns.size} 条）" else "已确认上次备份，账单未变化，无需重复上传"
         }.onSuccess { status = it }
@@ -423,15 +427,36 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
     /** 下载到本地临时文件：加密备份点对勾先落盘，弹密码框；取消则删除，成功则清理 */
     fun pendingFile(): java.io.File = java.io.File(ctx.cacheDir, "pending_restore.enc")
 
-    // 云端恢复和本地回滚串行执行。回滚只读快照，提交成功后才删除。
-    suspend fun applyRestore(remote: String? = null): String {
+    // 预览与最终写入复用同一份已校验数据。
+    var preview by remember { mutableStateOf<BillBackupJson.Payload?>(null) }
+    var previewSummary by remember { mutableStateOf("") }
+    suspend fun previewBackup(json: String): String {
+        val (payload, summary) = withContext(Dispatchers.Default) {
+            val parsed = try { BillBackupJson.parse(json) } catch (e: Exception) { throw InvalidBackup(e) }
+            val rows = parsed.transactions
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+            val from = fmt.format(java.util.Date(rows.minOf { it.date }))
+            val to = fmt.format(java.util.Date(rows.maxOf { it.date }))
+            val counted = rows.accountingRows()
+            fun total(kind: com.zhaoyi.shizhang.data.TransactionType) =
+                counted.sumOf { if (it.type == kind) java.math.BigDecimal.valueOf(it.amount) else java.math.BigDecimal.ZERO }
+                    .setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+            val income = total(com.zhaoyi.shizhang.data.TransactionType.INCOME)
+            val expense = total(com.zhaoyi.shizhang.data.TransactionType.EXPENSE)
+            parsed to "共 ${rows.size} 笔 · $from 至 $to\n收入 ¥$income · 支出 ¥$expense\n确认后会覆盖当前账本，并保留一份回滚快照。"
+        }
+        previewSummary = summary
+        preview = payload
+        return "备份已校验，请核对后确认"
+    }
+
+    suspend fun applyRestore(remote: BillBackupJson.Payload? = null): String {
         val (message, timestamp) = withContext(Dispatchers.IO) {
             restoreLock.withLock {
                 val snapshot = rollbackFile()
                 val rollback = remote == null
-                val json = remote ?: snapshot.readText()
-                val payload = try {
-                    BillBackupJson.parse(json, allowEmpty = rollback)
+                val payload = remote ?: try {
+                    BillBackupJson.parse(snapshot.readText(), allowEmpty = true)
                 } catch (e: Exception) {
                     throw InvalidBackup(e)
                 }
@@ -468,6 +493,50 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
         return message
     }
 
+    val local = remember { LocalBackupWorker.settings(ctx) }
+    var folder by remember { mutableStateOf(local.getString("tree", null)) }
+    var daily by remember { mutableStateOf(local.getBoolean("daily", false)) }
+    var localLast by remember { mutableStateOf(local.getLong("last", 0L)) }
+    var localFailed by remember { mutableStateOf(local.getBoolean("failed", false)) }
+    DisposableEffect(local) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, _ ->
+            localLast = p.getLong("last", 0L)
+            localFailed = p.getBoolean("failed", false)
+        }
+        local.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { local.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val access = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            try {
+                ctx.contentResolver.takePersistableUriPermission(uri, access)
+                val old = folder
+                if (old != uri.toString()) {
+                    folder = uri.toString()
+                    local.edit().putString("tree", folder).remove("digest").remove("last").remove("failed").apply()
+                    if (old != null) runCatching { ctx.contentResolver.releasePersistableUriPermission(Uri.parse(old), access) }
+                }
+                status = "已选择备份目录"
+            } catch (_: SecurityException) { status = "无法保存读写权限，请重新选择文件夹" }
+        }
+    }
+    val openLocal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            runCatching {
+                val json = withContext(Dispatchers.IO) {
+                    val limit = 32 * 1024 * 1024
+                    val bytes = requireNotNull(ctx.contentResolver.openInputStream(uri)).use { it.readNBytes(limit + 1) }
+                    require(bytes.size <= limit) { "备份超过 32 MB" }
+                    bytes.toString(Charsets.UTF_8)
+                }
+                previewBackup(json)
+            }.onSuccess { status = it }.onFailure { fail(it) }
+            busy = false
+        }
+    }
+
     fun doRollback() = scope.launch {
         busy = true; status = "正在回滚…"
         runCatching { applyRestore() }
@@ -478,11 +547,11 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
 
     fun doRestore(name: String) = scope.launch {
         if (!BillBackupJson.isEncrypted(name)) {
-            // 明文：直接下载并恢复
-            busy = true; status = "正在恢复…"
+            // 明文：下载后先预览
+            busy = true; status = "正在读取备份…"
             runCatching {
                 val remote = webDavClient.download(dir, name).getOrThrow()
-                applyRestore(remote)
+                previewBackup(remote)
             }.onSuccess { status = it; showRestore = false; selectedFile = null }
                 .onFailure { fail(it) }
             busy = false
@@ -504,14 +573,15 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
         }
     }
 
-    /** 解密弹窗「确定」：用输入密码解密本地文件，成功写库并清理，失败提示可重试 */
+    /** 解密成功后先展示预览，用户确认后才覆盖账本。 */
     fun confirmDecrypt() = scope.launch {
         busy = true; status = "正在解密并恢复…"; decryptError = null
         runCatching {
             val f = pendingFile()
             val remote = withContext(Dispatchers.IO) { f.readText() }
             val json = withContext(Dispatchers.IO) { BackupCrypto.decrypt(remote, editDecryptPass) }
-            val msg = applyRestore(json)
+            val msg = previewBackup(json)
+            editDecryptPass = ""
             withContext(Dispatchers.IO) { f.delete() }
             msg
         }.onSuccess {
@@ -535,31 +605,20 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
 
     Scaffold(
         topBar = {
-            BlurTopBar(backdrop, blurOn, blurOn, hazeState) {
-                CollapseTopBar(
-                    title = "云端备份",
-                    scrollBehavior = scrollBehavior,
-                    barColor = if (blurOn) Color.Transparent else MiuixTheme.colorScheme.surface,
-                    navigationIcon = {
-                        GlassTopIconButton(
-                            onClick = onBack,
-                            backdrop = backdrop,
-                            scrolled = scrollBehavior.state.collapsedFraction > 0.01f,
-                        ) { Icon(AppIcons.ChevronBackward, "返回") }
-                    },
-                )
-            }
+            CollapseTopBar(
+                title = "备份与恢复",
+                scrollBehavior = scrollBehavior,
+                listState = listState,
+                backdrop = backdrop.takeIf { blurOn },
+                back = onBack,
+            )
         },
     ) { innerPadding ->
-        BlurContentBox(backdrop, blurOn, hazeState, Modifier.fillMaxSize()) {
+        PageContent(backdrop, Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    modifier = Modifier.weight(1f).fillMaxWidth().pageScroll(scrollBehavior),
                     overscrollEffect = null,
                     contentPadding = PaddingValues(
                         start = 16.dp,
@@ -608,7 +667,7 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
                             )
                             BasicComponent(
                                 title = if (quark) "夸克网盘配置" else "配置服务端",
-                                summary = if (prefs.locked()) "本机密钥不可用，请恢复或重新配置" else if (!configured) "未配置" else if (quark) "/$dir" else hostOf(url),
+                                summary = if (prefs.locked()) SecurePrefs.KEY_ERROR else if (!configured) "未配置" else if (quark) "/$dir" else hostOf(url),
                                 onClick = { if (!busy) openConfig() },
                             )
                             if (quark && prefs.contains(KEY_PASS)) BasicComponent(
@@ -680,6 +739,42 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
                         }
                     }
 
+                    item {
+                        Card(Modifier.padding(bottom = 12.dp)) {
+                            BasicComponent(
+                                title = "本地备份文件夹",
+                                summary = folder?.let { DocumentsContract.getTreeDocumentId(Uri.parse(it)) }
+                                    ?: "选择目录 · 文件为明文 JSON，请妥善保管",
+                                onClick = { if (!busy) chooseFolder.launch(folder?.let(Uri::parse)) },
+                            )
+                            SwitchPreference(
+                                title = "本地自动备份",
+                                summary = "每天检查，账单有变化时新增明文 JSON，不自动删除旧文件",
+                                checked = daily, enabled = !busy && (daily || folder != null),
+                                onCheckedChange = { daily = it; LocalBackupWorker.schedule(ctx, it) },
+                            )
+                            BasicComponent(
+                                title = "立即备份到文件夹",
+                                summary = when {
+                                    localFailed -> "自动备份失败，请检查目录权限和存储空间"
+                                    localLast > 0L -> "上次备份 " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(localLast))
+                                    else -> "仅包含已保存账单，未加密"
+                                },
+                                onClick = {
+                                    if (!busy && folder == null) chooseFolder.launch(null)
+                                    else if (!busy) scope.launch {
+                                        busy = true
+                                        status = try { LocalBackupWorker.write(ctx, false) }
+                                            catch (_: Exception) { "本地备份失败，请检查目录权限、文件大小和可用空间" }
+                                        Toast.makeText(ctx, status, Toast.LENGTH_LONG).show()
+                                        busy = false
+                                    }
+                                },
+                            )
+                            BasicComponent(title = "从本地文件还原", summary = "选择拾账 JSON 备份，预览后确认",
+                                onClick = { if (!busy) openLocal.launch(arrayOf("*/*")) })
+                        }
+                    }
                     status?.let { msg ->
                         item {
                             Text(
@@ -704,7 +799,7 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
 
                 // ---- 底部大按钮：占满整行，与 MiMo 的「沿用已有登录账户」同一形态 ----
                 TextButton(
-                    text = if (busy) "处理中…" else "立即备份",
+                    text = if (busy) "处理中…" else "立即备份到云端",
                     onClick = { if (!busy) doBackup() },
                     enabled = !busy,
                     modifier = Modifier
@@ -887,6 +982,29 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
         },
     )
 
+    GlassDialog(
+        show = preview != null, backdrop = backdrop, title = "备份预览",
+        summary = previewSummary, onDismissRequest = { if (!busy) { preview = null; status = null } },
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(text = "取消", enabled = !busy, modifier = Modifier.weight(1f),
+                onClick = { preview = null; status = null })
+            TextButton(text = if (busy) "恢复中…" else "确认覆盖", enabled = !busy,
+                modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary(),
+                onClick = {
+                    val selected = preview
+                    if (!busy && selected != null) {
+                        busy = true
+                        scope.launch {
+                            runCatching { applyRestore(selected) }.onSuccess { status = it; preview = null }
+                                .onFailure { fail(it) }
+                            busy = false
+                        }
+                    }
+                })
+        }
+    }
+
     // 回滚确认弹窗：覆盖是破坏性操作，确认后用快照覆盖当前账本
     GlassDialog(
         show = showRollback,
@@ -963,30 +1081,19 @@ private fun CloudBackupPage(onBack: () -> Unit, enableBlur: Boolean, prefs: Secu
     // 云端备份列表：底部玻璃弹层，与「记一笔」同一形态
     GlassBottomSheet(
         show = showRestore,
+        progressiveBlur = true,
         backdrop = backdrop,
         title = "云端备份（${files.size}）",
-        startAction = {
-            IconButton(onClick = { showRestore = false }, modifier = Modifier.size(40.dp)) {
-                Icon(AppIcons.LightClose, "关闭", tint = MiuixTheme.colorScheme.onBackground)
-            }
-        },
+        startAction = { SheetClose { showRestore = false } },
         endAction = {
-            val canRestore = selectedFile != null && !busy && !showDecrypt
-            IconButton(
-                onClick = { selectedFile?.let { if (!busy && !showDecrypt) doRestore(it) } },
-                modifier = Modifier.size(40.dp),
-                enabled = canRestore,
-            ) {
-                Icon(
-                    AppIcons.LightOk,
-                    "恢复",
-                    tint = MiuixTheme.colorScheme.onBackground.copy(alpha = if (canRestore) 1f else 0.3f),
-                )
+            SheetConfirm(enabled = selectedFile != null && !busy && !showDecrypt, label = "恢复") {
+                selectedFile?.let { if (!busy && !showDecrypt) doRestore(it) }
             }
         },
         onDismissRequest = { showRestore = false },
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+    ) { padding ->
+        Column(Modifier.fillMaxWidth().overScrollVertical()
+            .verticalScroll(rememberScrollState(), overscrollEffect = null).padding(padding).padding(horizontal = 8.dp)) {
             if (busy) {
                 Text(
                     text = "正在恢复…",

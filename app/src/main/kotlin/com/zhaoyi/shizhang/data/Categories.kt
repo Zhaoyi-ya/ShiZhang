@@ -19,13 +19,55 @@ val INCOME_CATEGORIES = listOf(
     "退款", "兼职", "报销", "分红", "利息", "其他",
 )
 
-/** 按收支方向取对应清单。 */
-fun categoriesFor(type: TransactionType): List<String> =
+internal fun defaultCategories(type: TransactionType): List<String> =
     if (type == TransactionType.INCOME) INCOME_CATEGORIES else EXPENSE_CATEGORIES
 
+object CustomCategories {
+    private lateinit var prefs: android.content.SharedPreferences
+    private val icons = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    fun icon(category: String): String {
+        val root = category.substringBefore(" › ")
+        return icons[category] ?: icons[root] ?: root
+    }
+    fun chooseIcon(category: String, source: String) {
+        icons[category] = source
+        prefs.edit().putString("icon:$category", source).apply()
+    }
+    private val ordered = androidx.compose.runtime.mutableStateMapOf<TransactionType, List<String>>()
+    fun init(ctx: android.content.Context) {
+        prefs = ctx.getSharedPreferences("custom_categories", 0)
+        prefs.all.forEach { (key, value) ->
+            if (key.startsWith("icon:") && value is String) icons[key.removePrefix("icon:")] = value
+        }
+        TransactionType.entries.forEach { type ->
+            // 旧版 StringSet 只有自定义分类，首次升级时还原当时的显示顺序。
+            val stored = prefs.getString("order:${type.name}", null)
+            val previous = stored?.lines() ?: (defaultCategories(type) +
+                prefs.getStringSet(type.name, emptySet()).orEmpty().sorted())
+            ordered[type] = sanitize(previous)
+        }
+    }
+
+    private fun sanitize(items: List<String>) =
+        (items.filterNot { it.isBlank() || " › " in it } + "其他").distinct()
+
+    fun categories(type: TransactionType): List<String> = ordered[type] ?: defaultCategories(type)
+
+    // 分类名只允许文字、数字与空格。按行存储完整有序列表，删除内置项后也不会在重启时重新添加。
+    fun save(type: TransactionType, items: List<String>) {
+        val next = sanitize(items)
+        if (next == categories(type)) return
+        ordered[type] = next
+        prefs.edit().putString("order:${type.name}", next.joinToString("\n")).apply()
+    }
+}
+
+/** 新建、编辑、规则与识别共用同一份可观察的有序分类。 */
+fun categoriesFor(type: TransactionType): List<String> = CustomCategories.categories(type)
+
 /** 供提示词 / 工具描述内联使用的文本形式。 */
-val EXPENSE_CATEGORIES_TEXT: String = EXPENSE_CATEGORIES.joinToString("/")
-val INCOME_CATEGORIES_TEXT: String = INCOME_CATEGORIES.joinToString("/")
+val EXPENSE_CATEGORIES_TEXT: String get() = categoriesFor(TransactionType.EXPENSE).joinToString("/")
+val INCOME_CATEGORIES_TEXT: String get() = categoriesFor(TransactionType.INCOME).joinToString("/")
 
 /**
  * 把任意来源的分类（模型返回、历史数据、旧备份）收敛到当前清单。
@@ -37,6 +79,7 @@ fun normalizeCategory(raw: String, type: TransactionType): String {
     val v = raw.trim()
     val allowed = categoriesFor(type)
     if (v in allowed) return v
+    if (" › " in v) v.substringBefore(" › ").takeIf { it in allowed }?.let { return it }
     val alias = if (type == TransactionType.INCOME) INCOME_ALIAS else EXPENSE_ALIAS
     alias[v]?.let { if (it in allowed) return it }
     return "其他"

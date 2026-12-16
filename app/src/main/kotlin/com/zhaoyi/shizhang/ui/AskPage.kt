@@ -27,12 +27,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import androidx.compose.ui.graphics.luminance
-import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.text.BasicTextField
@@ -57,7 +59,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhaoyi.shizhang.data.LedgerActions
 import com.zhaoyi.shizhang.data.Transaction
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -79,15 +80,15 @@ fun AskPage(
     onUpdate: (suspend (Transaction) -> Unit)? = null,
     onDelete: (suspend (String) -> Unit)? = null,
     askViewModel: AskViewModel = viewModel(),
-    mainViewModel: MainViewModel = viewModel(),
+    mainViewModel: MainViewModel,
     isVisible: Boolean = true,
 ) {
     // 自己收集账单：若由 MainScreen 顶层收集再传入，任何一次账单变化都会重组整个 Pager
-    // （连带 4 个 tab 的内容 lambda），切页时的卡顿会明显放大。
-    val transactions by mainViewModel.transactions.collectAsStateWithLifecycle()
+    // （连带 5 个 tab 的内容 lambda），切页时的卡顿会明显放大。
+    val transactions = mainViewModel.ledger.collectAsStateWithLifecycle().value.statistics
     val turns by askViewModel.turns.collectAsState()
     val loading by askViewModel.loading.collectAsState()
-    val host = androidx.compose.ui.platform.LocalContext.current as? com.zhaoyi.shizhang.MainActivity
+    val host = androidx.activity.compose.LocalActivity.current as? com.zhaoyi.shizhang.MainActivity
     androidx.compose.runtime.SideEffect { host?.hasConversation = turns.isNotEmpty() || loading }
     var question by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
 
@@ -118,15 +119,12 @@ fun AskPage(
     val floatingBarBottom = if (navBarInset > 0.dp) 26.dp + navBarInset else 36.dp
     val barInset = floatingBarBottom + 52.dp + 12.dp
 
-    // 与主页一致：layerBackdrop 供 glass 采样，hazeState 供渐进模糊采样
     val surfaceColor = MiuixTheme.colorScheme.surface
     val blurOn = isRuntimeShaderSupported()
     val backdrop = if (blurOn) {
         rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
-    val blurActive = backdrop != null
-    val useProgressive = blurActive
-    val hazeState = rememberHazeState()
+    val behavior = MiuixScrollBehavior()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -147,19 +145,9 @@ fun AskPage(
             .consumeWindowInsets(PaddingValues(bottom = barInset))
             .imePadding()
     ) {
-        BlurContentBox(
-            backdrop = backdrop,
-            useProgressive = useProgressive,
-            hazeState = hazeState,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-        Column(Modifier.fillMaxSize()) {
-            // ---- 主区域：从屏幕顶部铺满，顶部留白交给列表 contentPadding ----
-            // （不能用 Spacer 让位：那样列表绘制区域到不了 header 背后，haze 采不到东西）
+        PageContent(backdrop, Modifier.fillMaxSize()) {
             Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                Modifier.fillMaxSize(),
                 contentAlignment = if (turns.isEmpty()) Alignment.Center else Alignment.TopStart,
             ) {
                 if (turns.isEmpty()) {
@@ -173,7 +161,8 @@ fun AskPage(
                 } else {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().pageScroll(behavior),
+                        overscrollEffect = null,
                         contentPadding = PaddingValues(
                             start = 20.dp,
                             end = 20.dp,
@@ -197,27 +186,23 @@ fun AskPage(
                 }
             }
         }
-        }
 
-        // 悬浮标题栏：与主页同一个 BlurTopBar（渐进模糊 / 普通模糊按设置切换）
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth(),
-        ) {
-            BlurTopBar(
-                backdrop = backdrop,
-                blurActive = blurActive,
-                useProgressive = useProgressive,
-                hazeState = hazeState,
-            ) {
-                AskHeader(
-                    showNewChat = turns.isNotEmpty(),
-                    onNewChat = { if (!loading) askViewModel.clear() },
-                    modifier = Modifier.padding(top = statusTop),
-                )
-            }
-        }
+        GlassTopAppBar(
+            title = "问问",
+            subtitle = "内容由 AI 生成",
+            expandable = false,
+            isContentScrolled = listState.canScrollBackward && turns.isNotEmpty(),
+            backdrop = backdrop,
+            progressiveBlur = blurOn,
+            scrollBehavior = behavior,
+            navigationIcon = {
+                if (turns.isNotEmpty()) {
+                    GlassIconButton(onClick = { if (!loading) askViewModel.clear() }) {
+                        Icon(AppIcons.AddCircle, "新对话", Modifier.size(28.dp), tint = cs.primary)
+                    }
+                }
+            },
+        )
 
         // ---- 输入胶囊：浮在内容之上，与底栏保持间距 ----
         AskInputBar(
@@ -280,50 +265,6 @@ private fun TurnBlock(turn: AskViewModel.Turn) {
                 color = cs.onSurfaceVariantActions,
                 fontSize = 14.sp,
             )
-        }
-    }
-}
-
-@Composable
-private fun AskHeader(
-    showNewChat: Boolean,
-    onNewChat: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 12.dp),
-    ) {
-        Column(
-            Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = "问问",
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = "内容由 AI 生成",
-                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                fontSize = 11.sp,
-            )
-        }
-        if (showNewChat) {
-            IconButton(
-                onClick = onNewChat,
-                modifier = Modifier.align(Alignment.CenterStart),
-            ) {
-                Icon(
-                    imageVector = AppIcons.AddCircle,
-                    contentDescription = "新对话",
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
         }
     }
 }

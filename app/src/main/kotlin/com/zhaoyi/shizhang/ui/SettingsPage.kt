@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.overscroll
-import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -33,14 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import com.zhaoyi.shizhang.MainActivity
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import android.widget.Toast
 import com.zhaoyi.shizhang.Prefs
 import com.zhaoyi.shizhang.bill.BillPlatform
@@ -52,7 +47,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -67,38 +61,30 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import dev.chrisbanes.haze.rememberHazeState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun SettingsPage(
+    vm: MainViewModel,
     onAboutClick: () -> Unit = {},
     onPermissionCheckClick: () -> Unit = {},
     onWebDavBackupClick: () -> Unit = {},
     onThemeChange: (String) -> Unit = {},
-    refreshKey: Int = 0,
-    onBack: () -> Unit = {},
-    /** 作为底栏一级页面时不显示返回键；从二级路由进入时才显示 */
-    showBack: Boolean = true,
-    /** 底栏高度避让：作为底栏一级页面时必须传，否则最后几项会被悬浮栏压住 */
-    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    onBack: () -> Unit,
     islandMode: String = "xiaomi",
     onIslandModeChange: (String) -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    val vm = viewModel<MainViewModel>()
     var themeMode by remember { mutableStateOf(Prefs.get(ctx, Prefs.Category.GENERAL).getString("theme_mode", "system") ?: "system") }
     val themeItems = listOf("跟随系统", "浅色", "深色")
     val themeKeys = listOf("system", "light", "dark")
     val themeIdx = themeKeys.indexOf(themeMode).coerceAtLeast(0)
-    // 账单导入多选项弹窗状态（必须在 launcher 之前声明，lambda 才能捕获）
 
     // 导出：SAF 选保存位置
     val csvExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri -> if (uri != null) vm.exportCsv(ctx, uri) }
 
-    // 账单导入：二选一（支付宝 CSV / 微信 XLSX），复用 GetContent 选文件
     var pendingPlatform by remember { mutableStateOf<BillPlatform?>(null) }
     val billLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -129,7 +115,7 @@ fun SettingsPage(
     }
 
     // 快捷键 / API 配置状态
-    val recPrefs = com.zhaoyi.shizhang.SecurePrefs.open(ctx, "recognition")
+    val recPrefs = remember(ctx) { com.zhaoyi.shizhang.SecurePrefs.open(ctx, "recognition") }
     var showApiConfig by remember { mutableStateOf(false) }
     var apiKey by remember { mutableStateOf("") }
     var apiUrl by remember { mutableStateOf("") }
@@ -147,7 +133,7 @@ fun SettingsPage(
     var mimoLoggedIn by remember { mutableStateOf(false) }
     var hasMimoSession by remember { mutableStateOf(false) }
     var hasOpenAi by remember { mutableStateOf(false) }
-    LaunchedEffect(refreshKey, showMimoLogin, showApiConfig) {
+    LaunchedEffect(showMimoLogin, showApiConfig) {
         val configured = withContext(Dispatchers.IO) {
             (com.zhaoyi.shizhang.island.MiclawSessionStore.load(ctx) != null) to
                 !recPrefs.getString("api_key", "").isNullOrBlank()
@@ -163,187 +149,170 @@ fun SettingsPage(
     val backdrop = if (isRuntimeShaderSupported()) {
         rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else null
-    val blurActive = backdrop != null
-    val hazeState = rememberHazeState()
-    val useProgressive = blurActive
-    val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
 
     Scaffold(
         topBar = {
-            BlurTopBar(backdrop, blurActive, useProgressive, hazeState) {
-                CollapseTopBar(
-                    title = "设置",
-                    scrollBehavior = scrollBehavior,
-                    barColor = barColor,
-                    navigationIcon = {
-                        if (showBack) {
-                            GlassTopIconButton(
-                                onClick = onBack,
-                                backdrop = backdrop,
-                                scrolled = listState.canScrollBackward,
-                            ) {
-                                Icon(AppIcons.ChevronBackward, contentDescription = "返回")
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    ) { innerPadding ->
-        BlurContentBox(backdrop, useProgressive, hazeState) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .overscroll(rememberOverscrollEffect()),
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = innerPadding.calculateTopPadding() + 12.dp,
-                bottom = innerPadding.calculateBottomPadding() + bottomPadding + 16.dp
+            CollapseTopBar(
+                title = "设置",
+                scrollBehavior = scrollBehavior,
+                listState = listState,
+                backdrop = backdrop,
+                back = onBack,
             )
-        ) {
-            // ---- 识别与模型 ----
-            item(key = "model") {
-                SmallTitle("识别与模型")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    val backendItems = listOf("小米 MiMo", "OpenAI 兼容")
-                    val backendKeys = listOf("mimo", "openai")
-                    val backendIdx = backendKeys.indexOf(
-                        recPrefs.getString("recognition_backend", "mimo")
-                    ).coerceAtLeast(0)
-                    val backendSummary = when (recPrefs.getString("recognition_backend", "mimo")) {
-                        "openai" -> if (hasOpenAi) "OpenAI 兼容 · 已配置" else "OpenAI 兼容"
-                        else -> if (hasMimoSession) "小米 MiMo · 已登录" else "小米 MiMo"
-                    }
-                    GlassDropdownPreference(
-                        title = "大模型配置",
-                        summary = backendSummary,
-                        backdrop = backdrop,
-                        items = backendItems,
-                        selectedIndex = backendIdx,
-                        onSelectedIndexChange = { index ->
-                            val key = backendKeys[index]
-                            recPrefs.edit().putString("recognition_backend", key).apply()
-                            if (key == "mimo") {
-                                val existing = com.zhaoyi.shizhang.island.MiclawSessionStore.load(ctx)
-                                // 一律弹登录框；已有登录态时框内会多一个"沿用已有登录账户"，
-                                // 避免为了切回模型又走一遍账号密码 + 验证码（会累积风控评分）
-                                mimoLoggedIn = existing != null
-                                mimoAccount = existing?.userId ?: ""
-                                mimoPassword = ""; mimoCaptcha = ""
-                                mimoCaptchaBytes = null; mimoMethod = null; mimoTwoFactorCode = ""
-                                showMimoLogin = true
-                            } else {
-                                // 打开时重新载入已有配置，确保自动填入
-                                apiUrl = recPrefs.getString("api_url", "") ?: ""
-                                modelName = recPrefs.getString("model", "") ?: ""
-                                apiKey = recPrefs.getString("api_key", "") ?: ""
-                                showApiConfig = true
-                            }
-                        },
-                    )
-                    ArrowPreference(
-                        title = "权限检查",
-                        summary = "后台运行 · 自启动 · 通知 · Shizuku · 无障碍",
-                        onClick = onPermissionCheckClick
-                    )
-                }
-            }
-
-            // ---- 记账数据 ----
-            item(key = "data") {
-                SmallTitle("记账数据")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    // 纯动作菜单：selectedIndex 固定 0 且不显示当前值，选完立刻触发导入
-                    GlassDropdownPreference(
-                        title = "导入账单",
-                        summary = "从支付宝 / 微信 / 通用CSV 导入",
-                        items = listOf("支付宝账单", "微信账单", "通用CSV"),
-                        selectedIndex = 0,
-                        showValue = false,
-                        backdrop = backdrop,
-                        onSelectedIndexChange = { index ->
-                            when (index) {
-                                0 -> pendingPlatform = BillPlatform.ALIPAY
-                                1 -> pendingPlatform = BillPlatform.WECHAT
-                                2 -> pendingPlatform = BillPlatform.GENERIC
-                                else -> {}
-                            }
-                            billLauncher.launch("*/*")
-                        },
-                    )
-                    ArrowPreference(
-                        title = "导出数据",
-                        summary = "导出全部账单为通用CSV（未加密）",
-                        onClick = {
-                            csvExportLauncher.launch(BillBackupJson.fileStem(System.currentTimeMillis()) + ".csv")
-                        },
-                    )
-                    ArrowPreference(
-                        title = "云端备份",
-                        summary = "WebDAV 或夸克网盘",
-                        onClick = onWebDavBackupClick,
-                    )
-                }
-            }
-
-            // ---- 外观与交互：从"看得见"到"看不见" ----
-            item(key = "appearance") {
-                SmallTitle("外观与交互")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    GlassDropdownPreference(
-                        title = "主题",
-                        items = themeItems,
-                        selectedIndex = themeIdx,
-                        backdrop = backdrop,
-                        onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) },
-                    )
-                    val islandItems = listOf("小米超级岛", "Live Update (Android 16+)", "普通通知")
-                    val islandKeys = listOf("xiaomi", "live_update", "normal")
-                    val islandIdx = islandKeys.indexOf(islandMode).coerceAtLeast(0)
-                    GlassDropdownPreference(
-                        title = "通知样式",
-                        items = islandItems,
-                        selectedIndex = islandIdx,
-                        backdrop = backdrop,
-                        onSelectedIndexChange = { onIslandModeChange(islandKeys[it]) },
-                    )
-                    var hideFromRecents by remember {
-                        mutableStateOf(
-                            Prefs.get(ctx, Prefs.Category.GENERAL)
-                                .getBoolean(MainActivity.HIDE_FROM_RECENTS, false),
+        },
+    ) { innerPadding ->
+        PageContent(backdrop, Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().pageScroll(scrollBehavior),
+                overscrollEffect = null,
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = innerPadding.calculateTopPadding() + 12.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 16.dp
+                )
+            ) {
+                // ---- 识别与模型 ----
+                item(key = "model") {
+                    SmallTitle("识别与模型")
+                    Card(modifier = Modifier.padding(bottom = 12.dp)) {
+                        val backendItems = listOf("小米 MiMo", "OpenAI 兼容")
+                        val backendKeys = listOf("mimo", "openai")
+                        val backendIdx = backendKeys.indexOf(
+                            recPrefs.getString("recognition_backend", "mimo")
+                        ).coerceAtLeast(0)
+                        val backendSummary = when (recPrefs.getString("recognition_backend", "mimo")) {
+                            "openai" -> if (hasOpenAi) "OpenAI 兼容 · 已配置" else "OpenAI 兼容"
+                            else -> if (hasMimoSession) "小米 MiMo · 已登录" else "小米 MiMo"
+                        }
+                        GlassDropdownPreference(
+                            title = "大模型配置",
+                            summary = backendSummary,
+                            backdrop = backdrop,
+                            items = backendItems,
+                            selectedIndex = backendIdx,
+                            onSelectedIndexChange = { index ->
+                                val key = backendKeys[index]
+                                recPrefs.edit().putString("recognition_backend", key).apply()
+                                if (key == "mimo") {
+                                    val existing = com.zhaoyi.shizhang.island.MiclawSessionStore.load(ctx)
+                                    // 一律弹登录框；已有登录态时框内会多一个"沿用已有登录账户"，
+                                    // 避免为了切回模型又走一遍账号密码 + 验证码（会累积风控评分）
+                                    mimoLoggedIn = existing != null
+                                    mimoAccount = existing?.userId ?: ""
+                                    mimoPassword = ""; mimoCaptcha = ""
+                                    mimoCaptchaBytes = null; mimoMethod = null; mimoTwoFactorCode = ""
+                                    showMimoLogin = true
+                                } else {
+                                    // 打开时重新载入已有配置，确保自动填入
+                                    apiUrl = recPrefs.getString("api_url", "") ?: ""
+                                    modelName = recPrefs.getString("model", "") ?: ""
+                                    apiKey = recPrefs.getString("api_key", "") ?: ""
+                                    showApiConfig = true
+                                }
+                            },
+                        )
+                        ArrowPreference(
+                            title = "权限检查",
+                            summary = "后台运行 · 自启动 · 通知 · Shizuku · 无障碍",
+                            onClick = onPermissionCheckClick
                         )
                     }
-                    SwitchPreference(
-                        title = "隐藏后台",
-                        summary = "在多任务最近列表隐藏本应用",
-                        checked = hideFromRecents,
-                        onCheckedChange = {
-                            hideFromRecents = it
-                            Prefs.get(ctx, Prefs.Category.GENERAL).edit()
-                                .putBoolean(MainActivity.HIDE_FROM_RECENTS, it).apply()
-                            MainActivity.applyHideFromRecents(ctx, it)
-                        },
-                    )
                 }
-            }
 
-            // ---- 关于：开源许可、致谢、版本都在这一页里 ----
-            item(key = "about") {
-                SmallTitle("关于")
-                Card(modifier = Modifier.padding(bottom = 12.dp)) {
-                    ArrowPreference(
-                        title = "关于",
-                        summary = "版本 · 开源许可 · 致谢",
-                        onClick = onAboutClick
-                    )
+                // ---- 记账数据 ----
+                item(key = "data") {
+                    SmallTitle("记账数据")
+                    Card(modifier = Modifier.padding(bottom = 12.dp)) {
+                        // 纯动作菜单：selectedIndex 固定 0 且不显示当前值，选完立刻触发导入
+                        GlassDropdownPreference(
+                            title = "导入账单",
+                            summary = "从支付宝 / 微信 / 通用CSV 导入",
+                            items = listOf("支付宝账单", "微信账单", "通用CSV"),
+                            selectedIndex = 0,
+                            showValue = false,
+                            backdrop = backdrop,
+                            onSelectedIndexChange = { index ->
+                                when (index) {
+                                    0 -> pendingPlatform = BillPlatform.ALIPAY
+                                    1 -> pendingPlatform = BillPlatform.WECHAT
+                                    2 -> pendingPlatform = BillPlatform.GENERIC
+                                    else -> {}
+                                }
+                                billLauncher.launch("*/*")
+                            },
+                        )
+                        ArrowPreference(
+                            title = "导出数据",
+                            summary = "导出全部账单为通用CSV（未加密）",
+                            onClick = {
+                                csvExportLauncher.launch(BillBackupJson.fileStem(System.currentTimeMillis()) + ".csv")
+                            },
+                        )
+                        ArrowPreference(
+                            title = "备份与恢复",
+                            summary = "本地文件夹、WebDAV 或夸克网盘",
+                            onClick = onWebDavBackupClick,
+                        )
+                    }
+                }
+
+                // ---- 外观与交互：从"看得见"到"看不见" ----
+                item(key = "appearance") {
+                    SmallTitle("外观与交互")
+                    Card(modifier = Modifier.padding(bottom = 12.dp)) {
+                        GlassDropdownPreference(
+                            title = "主题",
+                            items = themeItems,
+                            selectedIndex = themeIdx,
+                            backdrop = backdrop,
+                            onSelectedIndexChange = { themeMode = themeKeys[it]; onThemeChange(themeKeys[it]) },
+                        )
+                        val islandItems = listOf("小米超级岛", "Live Update (Android 16+)", "普通通知")
+                        val islandKeys = listOf("xiaomi", "live_update", "normal")
+                        val islandIdx = islandKeys.indexOf(islandMode).coerceAtLeast(0)
+                        GlassDropdownPreference(
+                            title = "通知样式",
+                            items = islandItems,
+                            selectedIndex = islandIdx,
+                            backdrop = backdrop,
+                            onSelectedIndexChange = { onIslandModeChange(islandKeys[it]) },
+                        )
+                        var hideFromRecents by remember {
+                            mutableStateOf(
+                                Prefs.get(ctx, Prefs.Category.GENERAL)
+                                    .getBoolean(MainActivity.HIDE_FROM_RECENTS, false),
+                            )
+                        }
+                        SwitchPreference(
+                            title = "隐藏后台",
+                            summary = "在多任务最近列表隐藏本应用",
+                            checked = hideFromRecents,
+                            onCheckedChange = {
+                                hideFromRecents = it
+                                Prefs.get(ctx, Prefs.Category.GENERAL).edit()
+                                    .putBoolean(MainActivity.HIDE_FROM_RECENTS, it).apply()
+                                MainActivity.applyHideFromRecents(ctx, it)
+                            },
+                        )
+                    }
+                }
+
+                // ---- 关于：开源许可、致谢、版本都在这一页里 ----
+                item(key = "about") {
+                    SmallTitle("关于")
+                    Card(modifier = Modifier.padding(bottom = 12.dp)) {
+                        ArrowPreference(
+                            title = "关于",
+                            summary = "版本 · 开源许可 · 致谢",
+                            onClick = onAboutClick
+                        )
+                    }
                 }
             }
         }
-        }
-    } // close Scaffold content
+    }
 
         // OpenAI 兼容 配置弹窗
         GlassDialog(

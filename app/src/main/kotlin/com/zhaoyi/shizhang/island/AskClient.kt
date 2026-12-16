@@ -364,7 +364,7 @@ object AskClient {
            用户只是在询问、统计、抱怨花销时，绝对不要写入。
         4. 调用 add_txn 前必须确认三件事：金额（大于 0）、是支出还是收入、分类。
            任何一项用户没说明，就先追问，不要替他挑一个。
-        5. 分类只能从这两组里原样取一个：支出用（${EXPENSE_CATEGORIES_TEXT}），收入用（${INCOME_CATEGORIES_TEXT}）。
+        5. 新增或更换分类时，只能从当前清单中原样取一个，列表顺序不代表优先级。支出用（${EXPENSE_CATEGORIES_TEXT}），收入用（${INCOME_CATEGORIES_TEXT}）。修改其他字段时不要传 category，历史分类可保留。
         6. add_txn / update_txn / delete_txn 返回 ok=true 才算成功；要据此回报「改了什么」，不要把失败说成成功。
         7. 工具返回为空、或没有对应维度时，直接说明「账本里没有这项数据」，不要编造。
         8. 语气像朋友聊天，简短、口语化，不要公文腔：

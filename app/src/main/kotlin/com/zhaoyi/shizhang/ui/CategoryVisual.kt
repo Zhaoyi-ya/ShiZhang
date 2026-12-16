@@ -43,7 +43,11 @@ import com.composables.icons.lucide.Wallet
  */
 data class CategoryVisual(val icon: ImageVector, val color: Color)
 
-fun categoryVisual(category: String): CategoryVisual = when (category) {
+fun categoryVisual(category: String): CategoryVisual =
+    categoryIconVisual(com.zhaoyi.shizhang.data.CustomCategories.icon(category))
+
+// 图标选择器直接读取原始图标，避免分类改图标以后覆盖原选项。
+internal fun categoryIconVisual(key: String): CategoryVisual = when (key) {
     "餐饮" -> CategoryVisual(Lucide.Utensils, Color(0xFFF57C00))
     "交通" -> CategoryVisual(Lucide.Bus, Color(0xFF1E88E5))
     "购物" -> CategoryVisual(Lucide.ShoppingCart, Color(0xFFD81B60))
@@ -74,6 +78,5 @@ fun categoryVisual(category: String): CategoryVisual = when (category) {
     "报销" -> CategoryVisual(Lucide.ReceiptText, Color(0xFF29B6F6))
     "分红" -> CategoryVisual(Lucide.HandCoins, Color(0xFFAB47BC))
     "利息" -> CategoryVisual(Lucide.Percent, Color(0xFF66BB6A))
-    // 兜底：Lucide 里代表"更多/未分类"的省略号
-    else -> CategoryVisual(Lucide.Ellipsis, Color(0xFF757575))
+    else -> extraIconVisual(key) ?: CategoryVisual(Lucide.Ellipsis, Color(0xFF757575))
 }

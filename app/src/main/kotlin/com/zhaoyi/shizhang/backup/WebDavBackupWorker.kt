@@ -43,7 +43,11 @@ class WebDavBackupWorker(
         val prefs = if (quark) SecurePrefs.open(ctx, "quark") else general
         if (!prefs.getBoolean(KEY_AUTO, false)) return Result.success()
         val settings = prefs.all
-        if (prefs.locked()) return Result.failure()
+        fun fail(reason: String): Result {
+            ctx.backupAlert(false, reason)
+            return Result.failure()
+        }
+        if (prefs.locked()) return fail(SecurePrefs.KEY_ERROR)
         val url = settings[KEY_URL] as? String ?: ""
         val user = settings[KEY_USER] as? String ?: ""
         val dir = settings[KEY_DIR] as? String ?: DEFAULT_DIR
@@ -52,7 +56,7 @@ class WebDavBackupWorker(
         val uploadMode = WebDavUploadMode.fromPreference(settings[KEY_UPLOAD_MODE] as? String)
         val encryptPass = settings[KEY_ENCRYPT_PASS] as? String ?: ""
 
-        if (url.isBlank() || password.isBlank()) return Result.success()
+        if (url.isBlank() || password.isBlank()) return fail("备份配置不完整，请检查登录信息")
         val destination = webDavBackupDestination(url, user, dir)
 
         return try {
@@ -67,13 +71,15 @@ class WebDavBackupWorker(
             val name = BillBackupJson.fileName(System.currentTimeMillis(), enc)
             val client: BackupProvider = if (quark) QuarkDriveClient(prefs, user) else WebDavClient(url, user, password, trustAll, uploadMode)
             client.ensureDir(dir).getOrThrow()
+            if (prefs.locked()) return fail(SecurePrefs.KEY_ERROR)
             if (!prefs.getBoolean(KEY_AUTO, false) ||
                 general.getBoolean("use_quark", false) != quark ||
                 prefs.currentWebDavDestination() != destination ||
-                prefs.getString(KEY_ENCRYPT_PASS, "") != encryptPass ||
-                prefs.locked()
-            ) return Result.success()
+                prefs.getString(KEY_ENCRYPT_PASS, "") != encryptPass
+            ) return if (prefs.locked()) fail(SecurePrefs.KEY_ERROR) else Result.success()
+            if (prefs.locked()) return fail(SecurePrefs.KEY_ERROR)
             client.upload(dir, name, out, digest).getOrThrow()
+            ctx.backupAlert(false)
             recordWebDavBackupSuccess(prefs, url, destination, automatic = true)
             if (prefs.currentWebDavDestination() == destination && prefs.getString(KEY_ENCRYPT_PASS, "") == encryptPass)
                 prefs.edit().putString("backup_digest", digest).apply()
@@ -82,7 +88,9 @@ class WebDavBackupWorker(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (prefs.currentWebDavDestination() == destination) {
+            if (prefs.locked()) return fail(SecurePrefs.KEY_ERROR)
+            if (prefs.currentWebDavDestination() == destination && prefs.getBoolean(KEY_AUTO, false)) {
+                ctx.backupAlert(false, if (quark) "请检查夸克登录状态、网络和网盘空间" else "请检查 WebDAV 地址、登录信息和网络")
                 val message = (error as? WebDavRequestException)?.message ?: "备份未完成，请手动备份查看详情"
                 val failure = JSONObject()
                     .put("destination", destination)
@@ -117,6 +125,7 @@ class WebDavBackupWorker(
         fun schedule(context: Context, enabled: Boolean, periodDays: Int) {
             val wm = WorkManager.getInstance(context)
             if (!enabled || periodDays <= 0) {
+                context.backupAlert(false)
                 wm.cancelUniqueWork(WORK_NAME)
                 return
             }

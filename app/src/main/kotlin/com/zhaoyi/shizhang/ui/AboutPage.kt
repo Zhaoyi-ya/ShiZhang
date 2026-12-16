@@ -27,9 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -42,11 +40,9 @@ import com.zhaoyi.shizhang.R
 import com.zhaoyi.shizhang.ui.effect.BgEffectBackground
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurDefaults
@@ -54,24 +50,29 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import com.zhaoyi.shizhang.BuildConfig
+
+private const val AUTHOR = "Zhaoyi-ya"
+private const val AUTHOR_URL = "https://github.com/$AUTHOR"
+private const val REPOSITORY_URL = "$AUTHOR_URL/ShiZhang"
 
 @Composable
 fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: () -> Unit) {
     val ctx = LocalContext.current
-    val pkgInfo = remember {
-        try { ctx.packageManager.getPackageInfo(ctx.packageName, 0) } catch (e: Exception) { null }
+    val uriHandler = LocalUriHandler.current
+    fun openLink(url: String) {
+        try {
+            uriHandler.openUri(url)
+        } catch (_: IllegalArgumentException) {
+            android.widget.Toast.makeText(ctx, "没有可打开链接的应用", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
-    val versionName = pkgInfo?.versionName ?: "unknown"
 
+    val versionName = BuildConfig.VERSION_NAME
     val isDark = isSystemInDarkTheme()
-    val blurSupported = isRuntimeShaderSupported()
-    // 全局毛玻璃开关（设置页持久化），与设备运行时着色器支持共同决定模糊是否生效。
-    val blurOn = enableBlur && blurSupported
+    val blurOn = enableBlur && isRuntimeShaderSupported()
     val surface = MiuixTheme.colorScheme.surface
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -113,9 +114,6 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
             )
         )
     }
-    val barBlend = BlurDefaults.blurColors(
-        blendColors = listOf(BlendColorEntry(surface.copy(0.45f)))
-    )
     val logoBlend = remember(isDark) {
         if (isDark) {
             listOf(
@@ -132,49 +130,19 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
         }
     }
 
-    val collapsed by remember { derivedStateOf { scrollProgress == 1f } }
-    val blurActive by remember { derivedStateOf { blurOn && collapsed } }
-
     var headerHeightDp by remember { mutableStateOf(300.dp) }
 
     Scaffold(
         topBar = {
-            val barColor = when {
-                blurActive -> Color.Transparent
-                collapsed -> surface
-                else -> Color.Transparent
-            }
-            val titleColor = MiuixTheme.colorScheme.onSurface.copy(
-                alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f),
+            CollapseTopBar(
+                title = "关于",
+                scrollBehavior = scrollBehavior,
+                listState = lazyListState,
+                backdrop = backdrop.takeIf { blurOn },
+                back = onBack,
+                expandable = false,
+                titleAlpha = { ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) },
             )
-            Box(
-                modifier = if (blurActive) {
-                    Modifier.textureBlur(
-                        backdrop = backdrop,
-                        shape = RectangleShape,
-                        blurRadius = 25f,
-                        colors = barBlend,
-                    )
-                } else {
-                    Modifier
-                },
-            ) {
-                TopAppBar(
-                    title = "关于",
-                    largeTitle = "",
-                    color = barColor,
-                    titleColor = titleColor,
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        GlassTopIconButton(
-                            onClick = onBack,
-                            backdrop = backdrop,
-                            // 二级页面内容不足以滚动，滚动判定恒为 false；这类页面顶栏本身是模糊条，恒显底
-                            scrolled = true,
-                        ) { Icon(AppIcons.ChevronBackward, "返回") }
-                    },
-                )
-            }
         },
     ) { innerPadding ->
                 BgEffectBackground(
@@ -249,10 +217,8 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
 
                 LazyColumn(
                     state = lazyListState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    modifier = Modifier.fillMaxSize().pageScroll(scrollBehavior),
+                    overscrollEffect = null,
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
                 ) {
                     item(key = "spacer") {
@@ -265,8 +231,6 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                         )
                     }
                     item(key = "cards") {
-                        val clipboard = LocalClipboardManager.current
-                        val uriHandler = LocalUriHandler.current
                         val valueStyle = MiuixTheme.textStyles.body2.fontSize
                         val valueColor = MiuixTheme.colorScheme.onSurfaceVariantActions
                         Card(
@@ -291,23 +255,23 @@ fun AboutPage(onBack: () -> Unit, enableBlur: Boolean = true, onLicenseClick: ()
                             ArrowPreference(
                                 title = "作者",
                                 endActions = {
-                                    Text("Zhaoyi-ya", fontSize = valueStyle, color = valueColor)
+                                    Text(AUTHOR, fontSize = valueStyle, color = valueColor)
                                 },
-                                onClick = { clipboard.setText(AnnotatedString("Zhaoyi-ya")) },
+                                onClick = { openLink(AUTHOR_URL) },
                             )
                             ArrowPreference(
                                 title = "版本",
                                 endActions = {
                                     Text(versionName, fontSize = valueStyle, color = valueColor)
                                 },
-                                onClick = { clipboard.setText(AnnotatedString(versionName)) },
+                                onClick = { openLink("$REPOSITORY_URL/releases") },
                             )
                             ArrowPreference(
                                 title = "开源地址",
                                 endActions = {
                                     Text("GitHub", fontSize = valueStyle, color = valueColor)
                                 },
-                                onClick = { uriHandler.openUri("https://github.com/Zhaoyi-ya/maji") },
+                                onClick = { openLink(REPOSITORY_URL) },
                             )
                             ArrowPreference(
                                 title = "第三方开源许可",

@@ -19,8 +19,8 @@ android {
         applicationId = "com.zhaoyi.shizhang"
         minSdk = 33
         targetSdk = 37
-        versionCode = 5
-        versionName = "3.2"
+        versionCode = 12
+        versionName = "4.0"
     }
 
     signingConfigs {
@@ -95,13 +95,13 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-nav-android:$miuixVersion")
 
+    // Miuix 的 NavDisplay、菜单和弹层都从 ComponentActivity 获取系统返回事件。
+    // 显式依赖支持 NavigationEventDispatcher 的版本，避免传递依赖变化导致回退。
+    implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     // 分类图标：Lucide 线性图标（2px 描边/圆角，与 Miuix 风格一致；
     // Miuix 图标集不含餐饮、购物、医疗等生活类目）
     implementation("com.composables:icons-lucide-cmp:2.2.1")
-
-    // 渐进模糊（Progressive blur）：Haze 库，用于设置「模糊样式=渐进」时替换 Miuix 默认毛玻璃
-    implementation("dev.chrisbanes.haze:haze:1.7.2")
 
     // WebDAV 备份：HttpURLConnection 的方法白名单不含 PROPFIND/MKCOL，只能换客户端
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -116,8 +116,7 @@ dependencies {
     implementation("org.jetbrains.compose.ui:ui-graphics:$composeVersion")
     implementation("org.jetbrains.compose.ui:ui-tooling-preview:$composeVersion")
 
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.19.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
 

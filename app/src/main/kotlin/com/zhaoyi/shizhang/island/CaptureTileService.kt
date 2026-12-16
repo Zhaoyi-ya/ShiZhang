@@ -1,8 +1,9 @@
 package com.zhaoyi.shizhang.island
 
 import android.app.PendingIntent
-import android.os.Build
 import android.service.quicksettings.TileService
+import androidx.core.service.quicksettings.PendingIntentActivityWrapper
+import androidx.core.service.quicksettings.TileServiceCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,18 +25,14 @@ class CaptureTileService : TileService() {
                 CaptureHelper.startCaptureService(this@CaptureTileService, mode, fromTile = true)
             } else {
                 val intent = CaptureHelper.projectionIntent(this@CaptureTileService)
-                if (Build.VERSION.SDK_INT >= 34) {
-                    val request = PendingIntent.getActivity(
-                        this@CaptureTileService,
-                        0,
-                        intent,
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    )
-                    startActivityAndCollapse(request)
-                } else {
-                    @Suppress("DEPRECATION")
-                    startActivityAndCollapse(intent)
-                }
+                val request = PendingIntentActivityWrapper(
+                    this@CaptureTileService,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT,
+                    false, // immutable
+                )
+                TileServiceCompat.startActivityAndCollapse(this@CaptureTileService, request)
             }
         }
     }

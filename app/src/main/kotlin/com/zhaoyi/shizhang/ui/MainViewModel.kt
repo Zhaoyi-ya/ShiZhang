@@ -12,6 +12,10 @@ import com.zhaoyi.shizhang.bill.BillImporters
 import com.zhaoyi.shizhang.bill.BillPlatform
 import com.zhaoyi.shizhang.data.AppDatabase
 import com.zhaoyi.shizhang.data.Transaction
+import com.zhaoyi.shizhang.data.accountingRows
+import com.zhaoyi.shizhang.data.checkRefunds
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,21 +25,47 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 
+internal data class LedgerSnapshot(
+    val rows: List<Transaction> = emptyList(),
+    val statistics: List<Transaction> = emptyList(),
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AppDatabase.getInstance(application)
     private val tDao = database.transactionDao()
 
-    // ---- 记账 ----
-    val transactions: StateFlow<List<Transaction>> = tDao.getAll()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), emptyList())
+    // 原始流水和退款冲减后的统计值始终属于同一次查询，所有页面共享计算结果。
+    internal val ledger = tDao.getAll()
+        .map { rows -> LedgerSnapshot(rows, rows.accountingRows()) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), LedgerSnapshot())
 
+    suspend fun transactionById(id: String): Transaction? = tDao.byId(id)
+
+    suspend fun associateRefund(refund: Transaction, expense: Transaction?) {
+        database.withTransaction {
+            require(tDao.byId(refund.id) == refund) { "退款已变化，请重新选择" }
+            if (expense != null) require(tDao.byId(expense.id) == expense) { "原支出已变化，请重新选择" }
+            tDao.update(refund.copy(refundOf = expense?.id))
+            tDao.linkedRows().checkRefunds()
+        }
+    }
 
     private val pendingWrites = java.util.concurrent.atomic.AtomicInteger()
     internal val hasPendingWrites get() = pendingWrites.get() != 0
 
     private fun launchWrite(block: suspend () -> Unit) {
         pendingWrites.incrementAndGet()
-        viewModelScope.launch(Dispatchers.IO) { block() }
+        viewModelScope.launch(Dispatchers.IO) {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val message = (e as? IllegalArgumentException)?.message ?: "写入账单失败，请重试"
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(getApplication<Application>(), message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
             .invokeOnCompletion { pendingWrites.decrementAndGet() }
     }
 
@@ -53,28 +83,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 等待真正落库完成的修改。供「问问」的 update_txn 工具使用，理由同 [insertNow]。 */
     suspend fun updateNow(t: Transaction) {
-        withContext(Dispatchers.IO) { tDao.update(t) }
+        database.withTransaction {
+            require(tDao.linkedRows().none { it.id == t.id }) { "已关联退款，请到记账页编辑原始流水" }
+            tDao.update(t)
+        }
     }
 
     /** 等待真正落库完成的删除。供「问问」的 delete_txn 工具使用，理由同 [insertNow]。 */
     suspend fun deleteNow(id: String) {
-        withContext(Dispatchers.IO) { tDao.deleteByIds(listOf(id)) }
+        database.withTransaction {
+            tDao.deleteByIds(listOf(id))
+            tDao.linkedRows().checkRefunds()
+        }
     }
 
     fun updateTransaction(t: Transaction) {
-        launchWrite { tDao.update(t) }
+        launchWrite {
+            database.withTransaction {
+                val current = requireNotNull(tDao.byId(t.id)) { "账单已删除" }
+                require(current.refundOf == t.refundOf) { "关联已变化，请重新打开账单" }
+                tDao.update(t)
+                tDao.linkedRows().checkRefunds()
+            }
+        }
     }
 
-
-    // ---- 多选删除 ----
-    //
-    // 注意：这里绝不能构造「只填了 id 的空壳对象」再交给 Room 的 @Update/@Delete。
-    // @Update 是按主键整行覆盖，空壳会把金额 / 分类 / 日期全部清成空值，
-    // 直接毁掉这条记录。一律按 id 删除。
+    suspend fun categorize(rows: List<Transaction>, choices: Map<com.zhaoyi.shizhang.data.TransactionType, String>) {
+        database.withTransaction {
+            for ((type, group) in rows.groupBy { it.type }) {
+                val category = choices.getValue(type)
+                require(category in com.zhaoyi.shizhang.data.categoriesFor(type))
+                for (ids in group.map { it.id }.chunked(500)) {
+                    check(tDao.categorize(ids, type, category) == ids.size)
+                }
+            }
+        }
+    }
 
     fun deleteTransactions(ids: List<String>) {
         if (ids.isEmpty()) return
-        launchWrite { tDao.deleteByIds(ids) }
+        launchWrite {
+            database.withTransaction {
+                ids.chunked(500).forEach { tDao.deleteByIds(it) }
+                tDao.linkedRows().checkRefunds()
+            }
+        }
     }
 
     // ---- 账单导入（支付宝 / 微信） ----

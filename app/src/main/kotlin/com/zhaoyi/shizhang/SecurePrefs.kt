@@ -21,6 +21,8 @@ class SecurePrefs private constructor(
     private val raw: SharedPreferences,
 ) : SharedPreferences by raw {
     companion object {
+        const val KEY_ERROR = "无法访问本机密钥，原配置已保留。请恢复原密钥环境（含 OMK 托管状态）并重启拾账"
+        private var warnedAt = -60_000L
         private const val PREFIX = "ks1:"
         private const val ALIAS = "shizhang.credentials.v1"
         private val stores = mutableMapOf<String, SecurePrefs>()
@@ -67,7 +69,11 @@ class SecurePrefs private constructor(
     fun locked() = failed.isNotEmpty()
     @Synchronized private fun warn(name: String) {
         if (failed.add(name)) Handler(Looper.getMainLooper()).post {
-            Toast.makeText(context, "无法访问本机密钥，已保留原配置。请恢复密钥环境或重新配置凭据", Toast.LENGTH_LONG).show()
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - warnedAt >= 60_000L) {
+                warnedAt = now
+                Toast.makeText(context, KEY_ERROR, Toast.LENGTH_LONG).show()
+            }
         }
     }
 

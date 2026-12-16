@@ -20,7 +20,7 @@ import java.util.UUID
 object BillBackupJson {
     const val FORMAT = "shizhang-backup"
     private const val LEGACY_FORMAT = "maji-backup"
-    const val VERSION = 1
+    const val VERSION = 3
 
     data class Payload(
         val exportedAt: Long,
@@ -44,7 +44,9 @@ object BillBackupJson {
                 writer.beginObject().name("id").value(t.id).name("amount").value(t.amount)
                     .name("type").value(t.type.name).name("category").value(t.category)
                     .name("note").value(t.note).name("date").value(t.date)
-                    .name("createdAt").value(t.createdAt).endObject()
+                    .name("createdAt").value(t.createdAt).name("excluded").value(t.excluded)
+                if (t.refundOf != null) writer.name("refundOf").value(t.refundOf)
+                writer.endObject()
             }
             writer.endArray().endObject()
         }
@@ -53,8 +55,7 @@ object BillBackupJson {
     /**
      * 解析并收敛。
      *
-     * 分类用 [normalizeCategory] 过一遍：备份可能来自分类更少/更多的版本，
-     * 直接塞进数据库会留下 UI 里选不到的脏值。
+     * 保留用户定义的分类路径，旧版文件默认参与统计。
      *
      * 旧版备份文件里可能带一个 `prefs` 字段，这里直接忽略（不读、不校验），保证旧文件仍能恢复。
      */
@@ -91,6 +92,7 @@ object BillBackupJson {
         }
         // 仅本机回滚允许恢复到原本为空的账本。
         require(allowEmpty || list.isNotEmpty()) { "云端备份为空，已取消恢复" }
+        list.checkRefunds()
         return Payload(exportedAt, list)
     }
 
@@ -112,6 +114,8 @@ object BillBackupJson {
         var note: String? = null
         var date: Long? = null
         var createdAt: Long? = null
+        var excluded = false
+        var refundOf: String? = null
         val fields = HashSet<String>()
         beginObject()
         while (hasNext()) {
@@ -128,13 +132,15 @@ object BillBackupJson {
                 "note" -> if (peek() == JsonToken.NULL) nextNull() else note = string()
                 "date" -> date = integer()
                 "createdAt" -> createdAt = integer()
+                "excluded" -> excluded = nextBoolean()
+                "refundOf" -> refundOf = string().also { require(it.isNotBlank()) }
                 else -> skipValue()
             }
         }
         endObject()
         val kind = requireNotNull(type)
         return Transaction(requireNotNull(id), requireNotNull(amount), kind,
-            normalizeCategory(requireNotNull(category), kind), note, requireNotNull(date), requireNotNull(createdAt))
+            requireNotNull(category), note, requireNotNull(date), requireNotNull(createdAt), excluded, refundOf)
     }
 
     /** CSV 导出的文件名主体，保留与 WebDAV 备份相同的日期前缀。 */
