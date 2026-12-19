@@ -67,7 +67,7 @@ object RecognitionPipeline {
                     val client = MiclawRecognitionClient(context)
                     val response = client.recognize(imageBytes)
                     if (onParsing != null) withContext(Dispatchers.Main) { onParsing() }
-                    return@withContext parseOrders(response)
+                    return@withContext parseResponse(context, response)
                 }
                 error("未登录小米 MiMo，请先在「设置 → 大模型配置」中登录")
             }
@@ -92,7 +92,20 @@ object RecognitionPipeline {
             }
             val response = post(config.apiUrl, config.apiKey, payload)
             if (onParsing != null) withContext(Dispatchers.Main) { onParsing() }
+            parseResponse(context, response)
+        }
+
+    /**
+     * 模型正常回复、但内容不是账单（服务端公告/功能限制/拒答等）时，除了向界面抛提示，
+     * 再发一条普通通知把模型原文带出来，避免只看到笼统的「格式有误」。
+     */
+    private fun parseResponse(context: Context, response: String): RecognizedData =
+        try {
             parseOrders(response)
+        } catch (notice: ModelNoticeException) {
+            AppLog.i("识别提示", notice.notice.take(200))
+            IslandController.notifyModelNotice(context, notice.notice)
+            throw notice
         }
 
     /** 当前是否选择「小米 MiMo」后端（默认 mimo，保持原行为）。 */
@@ -181,19 +194,26 @@ object RecognitionPipeline {
         val json = if (root.has("choices")) {
             val content = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
                 ?.optString("content")?.trim().orEmpty()
+            if (content.isEmpty()) error("模型返回的账单格式有误，请重试")
             val unwrapped = jsonFence.matchEntire(content)?.groupValues?.get(1) ?: content
-            runCatching { JSONObject(unwrapped) }.getOrNull()
-                ?: error("模型返回的账单格式有误，请重试")
+            val parsed = runCatching { JSONObject(unwrapped) }.getOrNull()
+            // 模型正常回复了非 JSON 文本（如小米 MiMo 的服务公告）——不是解析出错，原文交给上层提示
+                ?: throw ModelNoticeException(content)
+            if (!parsed.has("orders") && !parsed.has("type") && !parsed.has("orderAmount") && !parsed.has("brandName")) {
+                throw ModelNoticeException(content)
+            }
+            parsed
         } else {
+            // 无 choices 包装：可能是服务端直接返回的账单 JSON，也可能是其它内容（公告 / 错误体）
+            if (!root.has("orders") && !root.has("type") && !root.has("orderAmount") && !root.has("brandName")) {
+                throw ModelNoticeException(response.take(300))
+            }
             root
         }
         val orders = if (json.has("orders")) {
             val array = json.optJSONArray("orders") ?: error("模型没有返回有效的账单列表，请重试")
             List(array.length()) { array.opt(it) as? JSONObject }
         } else {
-            check(json.has("type") || json.has("orderAmount") || json.has("brandName")) {
-                "模型没有返回有效的账单列表，请重试"
-            }
             listOf(json)
         }
 
@@ -442,3 +462,6 @@ data class RecognizedData(
     val transactions: List<Transaction> = emptyList(),
     val skippedOrderCount: Int = 0,
 )
+
+/** 模型正常回答了内容，但不是账单 JSON（如服务端「功能暂关」公告、拒答等）；原文用于提示用户。 */
+class ModelNoticeException(val notice: String) : Exception(notice)

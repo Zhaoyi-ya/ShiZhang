@@ -357,6 +357,34 @@ object IslandNotifier {
         context.getSystemService(NotificationManager::class.java).notify(EMPTY_ID, n)
     }
 
+    /**
+     * 模型正常返回了内容，但不是账单（服务端公告、功能限制、拒答等）：
+     * 发一条普通通知把模型原文直接展示出来，点击回到拾账。
+     */
+    fun notifyModelNotice(context: Context, text: String) {
+        ensureChannel(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
+        val content = text.trim().ifEmpty { "模型未返回账单内容" }
+        val tap = PendingIntent.getActivity(
+            context,
+            NOTICE_ID,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("模型返回了提示")
+            .setContentText(content)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .build()
+        manager.notify(NOTICE_ID, n)
+    }
+
     // ══════════════════════════════════════════════════════════
     //  通知 ID & 自动收起
     // ══════════════════════════════════════════════════════════
@@ -364,6 +392,7 @@ object IslandNotifier {
     private const val PROGRESS_ID = ID_BASE + 9000
     private const val LEDGER_ID  = ID_BASE + 9001
     private const val EMPTY_ID   = ID_BASE + 9002
+    private const val NOTICE_ID  = ID_BASE + 9008
 
     private const val PROGRESS_TIMEOUT_MS = 120_000L
     private val progressHandler = Handler(Looper.getMainLooper())

@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.zhaoyi.shizhang.data.Transaction
 import com.zhaoyi.shizhang.island.CaptureHelper.toUploadJpeg
+import com.zhaoyi.shizhang.island.ModelNoticeException
 import com.zhaoyi.shizhang.island.RecognitionPipeline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -163,7 +164,10 @@ internal class PhotoRecognition(private val context: ShizhangApp) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (task === current) failure = e.message?.take(100) ?: "图片识别失败，请重试"
+                if (task === current) failure = when (e) {
+                    is ModelNoticeException -> e.notice.take(300)
+                    else -> e.message?.take(100)
+                } ?: "图片识别失败，请重试"
             } finally {
                 if (task === current) finish(count)
             }

@@ -52,4 +52,9 @@ object IslandController {
             else -> IslandNotifier.notifyEmptyResult(context)
         }
     }
+
+    /** 模型返回非账单内容（如服务端公告）时，原文以普通通知展示；三种通知样式共用同一实现。 */
+    fun notifyModelNotice(context: Context, text: String) {
+        IslandNotifier.notifyModelNotice(context, text)
+    }
 }

@@ -19,8 +19,8 @@ android {
         applicationId = "com.zhaoyi.shizhang"
         minSdk = 33
         targetSdk = 37
-        versionCode = 12
-        versionName = "4.0"
+        versionCode = 13
+        versionName = "4.1"
     }
 
     signingConfigs {
